@@ -9,7 +9,9 @@ such as quantity, listing duration, or policies set elsewhere.
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
+from config import settings
 from services.ebay_auth import ebay_request
+from services.ebay_offers import get_fulfillment_policy_id
 from services.ebay_trading import fetch_all_active_listings, fetch_item_category
 
 INVENTORY_URL = "https://api.ebay.com/sell/inventory/v1/inventory_item"
@@ -161,6 +163,46 @@ def _inventory_only_listings(max_listings, workers, on_progress) -> List[Dict[st
         offset += PAGE_SIZE
 
 
+def shipping_policy_for(current_policy: Optional[str], new_price: float,
+                        listing_format: str = "FIXED_PRICE") -> Optional[str]:
+    """The shipping policy a repriced listing should move to, or None to leave it.
+
+    Only a listing on one of the two CardFlow policies (envelope / boxed) is switched,
+    and only when the new price lands on the other side of the line. A listing on any
+    other shipping policy was set up by hand and is never touched.
+    """
+    under = settings.EBAY_FULFILLMENT_POLICY_ID_UNDER_20
+    over = settings.EBAY_FULFILLMENT_POLICY_ID_OVER_20
+    if not (under and over) or current_policy not in (under, over):
+        return None
+    target = get_fulfillment_policy_id(new_price, listing_format)
+    return target if target != current_policy else None
+
+
+def _set_package_size(sku: str, new_price: float, listing_format: str) -> None:
+    """Give the inventory item the envelope or box size that goes with its new policy.
+
+    Calculated shipping quotes from the package, so a policy switch without this would
+    still charge envelope postage on a boxed card (or the reverse).
+    """
+    from services.ebay_inventory import get_package_details
+
+    if not sku:
+        raise RuntimeError("offer has no SKU, so its package size cannot be updated")
+    item = _json(ebay_request("GET", "{}/{}".format(INVENTORY_URL, sku), timeout=30))
+    if not item:
+        raise RuntimeError("inventory item {} could not be read".format(sku))
+
+    package = get_package_details(new_price, listing_format)
+    if item.get("packageWeightAndSize") == package:
+        return
+    item["packageWeightAndSize"] = package
+    body = {k: v for k, v in item.items() if k not in ("sku", "groupIds", "inventoryItemGroupKeys")}
+    ebay_request("PUT", "{}/{}".format(INVENTORY_URL, sku),
+                 headers={"Content-Type": "application/json", "Content-Language": "en-US"},
+                 json=body, timeout=30)
+
+
 def update_offer_price(offer_id: str, new_price: float,
                        min_offer_price: Optional[float] = None,
                        keep_existing_ratio: bool = False) -> Dict[str, Any]:
@@ -211,6 +253,16 @@ def update_offer_price(offer_id: str, new_price: float,
             # eBay rejects a floor at or above the asking price.
             new_floor = min(new_floor, round(float(new_price) * 0.95, 2))
             terms["autoDeclinePrice"]["value"] = "{:.2f}".format(new_floor)
+
+    # Crossing the $20 line moves the listing between the envelope and boxed policies,
+    # and its package size with it, the same way a new listing would be set up.
+    policies = offer.get("listingPolicies") or {}
+    listing_format = offer.get("format") or "FIXED_PRICE"
+    new_policy = shipping_policy_for(policies.get("fulfillmentPolicyId"), new_price,
+                                     listing_format)
+    if new_policy:
+        _set_package_size(offer.get("sku", ""), new_price, listing_format)
+        policies["fulfillmentPolicyId"] = new_policy
 
     # Only genuinely read-only fields are stripped. sku/marketplaceId/format are kept
     # because the publish path already sends them on PUT successfully.

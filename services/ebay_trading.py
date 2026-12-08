@@ -158,19 +158,74 @@ def fetch_item_category(item_id: str) -> str:
     return category
 
 
+def fetch_shipping_profile_id(item_id: str) -> str:
+    """The business shipping policy a listing uses, or "" if it has none or can't be read."""
+    body = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+        "<ItemID>{}</ItemID>"
+        "<OutputSelector>Item.SellerProfiles</OutputSelector>"
+        "</GetItemRequest>"
+    ).format(escape(str(item_id)))
+    try:
+        xml = _call("GetItem", body)
+    except Exception:
+        return ""
+    if not _ack_ok(xml):
+        return ""
+    block = _blocks(xml, "SellerShippingProfile")
+    return _tag(block[0], "ShippingProfileID") if block else ""
+
+
+def _package_xml(package: Dict[str, Any]) -> str:
+    """Inventory-style packageWeightAndSize as Trading ShippingPackageDetails."""
+    dims = package["dimensions"]
+    ounces = float(package["weight"]["value"])
+    return (
+        "<ShippingPackageDetails>"
+        "<MeasurementUnit>English</MeasurementUnit>"
+        '<PackageDepth unit="in">{}</PackageDepth>'
+        '<PackageLength unit="in">{}</PackageLength>'
+        '<PackageWidth unit="in">{}</PackageWidth>'
+        '<WeightMajor unit="lbs">{}</WeightMajor>'
+        '<WeightMinor unit="oz">{:g}</WeightMinor>'
+        "</ShippingPackageDetails>"
+    ).format(dims["height"], dims["length"], dims["width"],
+             int(ounces // 16), ounces % 16)
+
+
 def revise_listing_price(item_id: str, new_price: float) -> Dict[str, Any]:
-    """Change the price of a listing the Inventory API cannot touch."""
+    """Change the price of a listing the Inventory API cannot touch.
+
+    When the new price crosses the $20 line and the listing is on one of the CardFlow
+    envelope / boxed policies, the shipping policy and package size switch with it.
+    """
+    # Imported here: ebay_listings imports this module.
+    from services.ebay_inventory import get_package_details
+    from services.ebay_listings import shipping_policy_for
+
+    new_policy = shipping_policy_for(fetch_shipping_profile_id(item_id), new_price)
+    shipping_xml = ""
+    if new_policy:
+        shipping_xml = (
+            "<SellerProfiles><SellerShippingProfile>"
+            "<ShippingProfileID>{}</ShippingProfileID>"
+            "</SellerShippingProfile></SellerProfiles>"
+        ).format(escape(new_policy)) + _package_xml(get_package_details(new_price))
+
     body = (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<ReviseFixedPriceItemRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
         "<Item><ItemID>{}</ItemID>"
         '<StartPrice currencyID="USD">{:.2f}</StartPrice>'
+        "{}"
         "</Item></ReviseFixedPriceItemRequest>"
-    ).format(escape(str(item_id)), float(new_price))
+    ).format(escape(str(item_id)), float(new_price), shipping_xml)
 
     xml = _call("ReviseFixedPriceItem", body)
     if not _ack_ok(xml):
         raise RuntimeError("ReviseFixedPriceItem failed: " + _error(xml))
 
     return {"item_id": item_id, "price": round(float(new_price), 2),
+            "shipping_policy": new_policy or "",
             "fees_xml_present": "<Fees>" in xml}
