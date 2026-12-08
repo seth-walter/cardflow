@@ -249,6 +249,37 @@ def get_package_details(price_value: Optional[float],
         }
 
 
+INVENTORY_ITEM_URL = "https://api.ebay.com/sell/inventory/v1/inventory_item"
+
+
+def set_package_size(sku: str, price_value: float, listing_format: str = "FIXED_PRICE",
+                     request=None) -> bool:
+    """Give a live inventory item the envelope or box size that goes with its price.
+
+    Calculated shipping quotes from the package, so switching the shipping policy
+    without this still charges envelope postage on a boxed card (or the reverse).
+    `request` is the caller's ebay_request, so a test that stubs the caller's module
+    stubs this too. Returns True if the item was changed.
+    """
+    request = request or ebay_request
+    if not sku:
+        raise RuntimeError("no SKU, so the package size cannot be updated")
+    response = request("GET", "{}/{}".format(INVENTORY_ITEM_URL, sku), timeout=30)
+    item = response.json() if response is not None and response.text else {}
+    if not item:
+        raise RuntimeError("inventory item {} could not be read".format(sku))
+
+    package = get_package_details(price_value, listing_format)
+    if item.get("packageWeightAndSize") == package:
+        return False
+    item["packageWeightAndSize"] = package
+    body = {k: v for k, v in item.items() if k not in ("sku", "groupIds", "inventoryItemGroupKeys")}
+    request("PUT", "{}/{}".format(INVENTORY_ITEM_URL, sku),
+            headers={"Content-Type": "application/json", "Content-Language": "en-US"},
+            json=body, timeout=30)
+    return True
+
+
 def build_inventory_payload(
     title: str,
     description: str,

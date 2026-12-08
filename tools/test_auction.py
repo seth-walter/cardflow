@@ -92,6 +92,77 @@ def main():
     check("cheap start uses the under-20 shipping policy",
           "fulfillmentPolicyId" in payload["listingPolicies"])
 
+    print("\n2b. The package size follows the auction's shipping policy")
+    from services.ebay_inventory import get_package_details
+    boxed, envelope = get_package_details(999, "AUCTION"), get_package_details(1, "AUCTION")
+
+    def stub_with_item(package, offer_price="41.99", item_fails=False):
+        log = []
+
+        def fake(method, url, **kwargs):
+            log.append((method, url, kwargs.get("json")))
+
+            class R:
+                text = "{}"
+                def json(self):
+                    if method == "GET" and "/inventory_item/" in url:
+                        if item_fails:
+                            return {}
+                        return {"sku": "card-1", "product": {"title": "t"},
+                                "packageWeightAndSize": package}
+                    if method == "GET":
+                        return {"offerId": "o1", "sku": "card-1", "categoryId": "261328",
+                                "pricingSummary": {"price": {"value": offer_price}}}
+                    if url.endswith("/publish"):
+                        return {"listingId": "L9"}
+                    if method == "POST" and url.endswith("/offer"):
+                        return {"offerId": "auction-9"}
+                    return {}
+            return R()
+
+        auction.ebay_request = fake
+        return log
+
+    def item_puts(log):
+        return [body for method, url, body in log if method == "PUT" and "/inventory_item/" in url]
+
+    def step_index(log, test):
+        return next(i for i, entry in enumerate(log) if test(entry))
+
+    log = stub_with_item(envelope)
+    result = auction.convert_to_auction("o1", 9.99)
+    puts = item_puts(log)
+    check("$41.99 card opening at $9.99 gets the box size",
+          len(puts) == 1 and puts[0]["packageWeightAndSize"] == boxed, puts)
+    check("read-only sku not sent on the item", puts and "sku" not in puts[0])
+    check("package set before the fixed-price listing ends",
+          step_index(log, lambda e: e[0] == "PUT" and "/inventory_item/" in e[1])
+          < step_index(log, lambda e: e[1].endswith("/withdraw")),
+          [(m, u.rsplit("/", 2)[-2:]) for m, u, _ in log])
+    check("reported in the steps", any("package size" in s for s in result["steps"]),
+          result["steps"])
+
+    log = stub_with_item(boxed)
+    auction.convert_to_auction("o1", 9.99)
+    check("already boxed: item not rewritten", not item_puts(log))
+
+    log = stub_with_item(boxed, offer_price="8.99")
+    auction.convert_to_auction("o1", 4.99)
+    puts = item_puts(log)
+    check("$8.99 card goes back to envelope size",
+          len(puts) == 1 and puts[0]["packageWeightAndSize"] == envelope, puts)
+
+    log = stub_with_item(envelope, item_fails=True)
+    try:
+        auction.convert_to_auction("o1", 9.99)
+        check("unreadable item stops the conversion", False, "no exception")
+    except RuntimeError:
+        check("unreadable item stops the conversion", True)
+    check("and the fixed-price listing is left live",
+          not any(u.endswith("/withdraw") for _, u, _ in log), [u for _, u, _ in log])
+
+    auction.ebay_request = fake_request
+
     print("\n3. Delete-and-relist removes the original")
     calls[:] = []
     auction.convert_to_auction("o1", 25.0, delete_original=True)

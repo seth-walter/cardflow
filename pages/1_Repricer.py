@@ -392,6 +392,26 @@ show_all = st.checkbox("Show every convertible listing, not just sitting ones",
 pool = convertible if show_all else [row for row in convertible if row.get("stale")]
 pool.sort(key=lambda r: -(r.get("days_sitting") or 0))
 
+# Cards ticked both here and for a price update above. The two undo each other: a
+# conversion ends the fixed-price listing the price update would change, and a price
+# update restarts the sitting clock, dropping the card out of this list. Both buttons
+# skip these until one box is unticked.
+price_ticked = {row_key(r) for r in rows if st.session_state.get("pick_" + row_key(r))}
+convert_overlap = {}
+
+
+def show_overlap_warning(overlap):
+    st.warning(
+        "**{} card(s) are ticked both to update the price and to convert to auction:** "
+        "{}\n\nPick one. Converting ends the fixed-price listing, so the price update "
+        "would have nothing to change; updating the price restarts the card's sitting "
+        "clock, so it drops out of the auction list. **Both buttons skip these cards** "
+        "until you untick one of the two boxes.".format(
+            len(overlap), "; ".join(title[:50] for title in overlap.values())
+        ).replace("$", "\\$"),
+        icon="⚠️")
+
+
 if not pool:
     st.caption("No sitting listings to convert. Tick the box above to see all of them.")
 else:
@@ -449,6 +469,11 @@ else:
         .format(auction_after, settings.AUCTION_UNDER))
 
     chosen = edited[edited["Convert"]]
+    both = chosen[chosen["key"].isin(price_ticked)]
+    convert_overlap = dict(zip(both["key"], both["Title"]))
+    if convert_overlap:
+        show_overlap_warning(convert_overlap)
+        chosen = chosen[~chosen["key"].isin(price_ticked)]
     by_key = {row_key(r): r for r in pool}
     go = st.columns([3, 2])
     confirm = go[0].checkbox(
@@ -497,10 +522,14 @@ if legacy_sitting:
 # ----------------------------------------------------------------------- apply
 
 selected = [row for row in rows if st.session_state.get("pick_" + row_key(row))
-            and row_key(row) not in state["converted"]]
+            and row_key(row) not in state["converted"]
+            and row_key(row) not in convert_overlap]
 
 st.divider()
 st.subheader("Apply price updates")
+
+if convert_overlap:
+    show_overlap_warning(convert_overlap)
 
 if not selected:
     st.caption("Tick the listings you want to reprice. Nothing is sent to eBay until you do.")

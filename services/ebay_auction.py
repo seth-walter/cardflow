@@ -218,6 +218,18 @@ def convert_to_auction(offer_id: str, start_price: float,
 
     steps = ["read the original offer"]
 
+    try:
+        market = float(((original.get("pricingSummary") or {}).get("price") or {}).get("value") or 0)
+    except (TypeError, ValueError):
+        market = 0.0
+
+    # The auction's shipping policy follows the card's value (see create_auction_offer),
+    # and calculated shipping quotes from the package, so the package has to match.
+    # Done before anything is ended: if it fails, the fixed-price listing is still live.
+    from services.ebay_inventory import set_package_size
+    if set_package_size(sku, max(float(start_price), market), "AUCTION", request=ebay_request):
+        steps.append("set the package size to match the shipping policy")
+
     withdraw_offer(offer_id)
     steps.append("ended the fixed-price listing")
 
@@ -225,10 +237,6 @@ def convert_to_auction(offer_id: str, start_price: float,
         delete_offer(offer_id)
         steps.append("deleted the original offer")
 
-    try:
-        market = float(((original.get("pricingSummary") or {}).get("price") or {}).get("value") or 0)
-    except (TypeError, ValueError):
-        market = 0.0
     created = create_auction_offer(sku, category_id, start_price, duration, description,
                                    market_price=market, start_at=start_at)
     auction_offer_id = created.get("offerId")

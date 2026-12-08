@@ -179,30 +179,6 @@ def shipping_policy_for(current_policy: Optional[str], new_price: float,
     return target if target != current_policy else None
 
 
-def _set_package_size(sku: str, new_price: float, listing_format: str) -> None:
-    """Give the inventory item the envelope or box size that goes with its new policy.
-
-    Calculated shipping quotes from the package, so a policy switch without this would
-    still charge envelope postage on a boxed card (or the reverse).
-    """
-    from services.ebay_inventory import get_package_details
-
-    if not sku:
-        raise RuntimeError("offer has no SKU, so its package size cannot be updated")
-    item = _json(ebay_request("GET", "{}/{}".format(INVENTORY_URL, sku), timeout=30))
-    if not item:
-        raise RuntimeError("inventory item {} could not be read".format(sku))
-
-    package = get_package_details(new_price, listing_format)
-    if item.get("packageWeightAndSize") == package:
-        return
-    item["packageWeightAndSize"] = package
-    body = {k: v for k, v in item.items() if k not in ("sku", "groupIds", "inventoryItemGroupKeys")}
-    ebay_request("PUT", "{}/{}".format(INVENTORY_URL, sku),
-                 headers={"Content-Type": "application/json", "Content-Language": "en-US"},
-                 json=body, timeout=30)
-
-
 def update_offer_price(offer_id: str, new_price: float,
                        min_offer_price: Optional[float] = None,
                        keep_existing_ratio: bool = False) -> Dict[str, Any]:
@@ -261,7 +237,8 @@ def update_offer_price(offer_id: str, new_price: float,
     new_policy = shipping_policy_for(policies.get("fulfillmentPolicyId"), new_price,
                                      listing_format)
     if new_policy:
-        _set_package_size(offer.get("sku", ""), new_price, listing_format)
+        from services.ebay_inventory import set_package_size
+        set_package_size(offer.get("sku", ""), new_price, listing_format, request=ebay_request)
         policies["fulfillmentPolicyId"] = new_policy
 
     # Only genuinely read-only fields are stripped. sku/marketplaceId/format are kept
