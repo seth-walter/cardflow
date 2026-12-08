@@ -7,12 +7,16 @@ import sys
 import time
 from pathlib import Path
 
+from datetime import time as dtime
+
+import pandas as pd
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.batch_processor import NON_SPORT_CATEGORY, SPORTS_CATEGORY, TCG_CATEGORY
-from core.reprice import movers, suggest_for_listings
+from core.relist import WEEKDAYS, schedule_start
+from core.reprice import apply_staleness, movers, suggest_for_listings
 from core.reprice_history import (
     count as reprice_count, forget_all as reprice_forget, record as record_reprice,
 )
@@ -38,6 +42,7 @@ st.markdown(
     .rp-down {background:rgba(235,87,87,0.18); color:#c0392b;}
     .rp-sold {background:rgba(45,156,219,0.18); color:#1f6f9c;}
     .rp-ask  {background:rgba(241,196,15,0.20);color:#9a7d0a;}
+    .rp-stale{background:rgba(142,68,173,0.18);color:#7d3c98;}
     </style>
     """,
     unsafe_allow_html=True,
@@ -47,6 +52,11 @@ st.title("Repricer")
 st.caption("Pull your live listings, compare each price against fresh comps, and update "
            "the ones that have drifted.")
 
+def new_key(row):
+    """Price box key. It carries the suggestion, so new sliders give a fresh default."""
+    return "new_{}_{:.2f}".format(row_key(row), float(row.get("suggested") or 0))
+
+
 def row_key(row):
     """Stable id for a listing. Legacy listings have no Inventory offer id."""
     return row.get("offer_id") or "item" + str(row.get("listing_id", ""))
@@ -55,6 +65,8 @@ def row_key(row):
 state = st.session_state
 state.setdefault("listings", [])
 state.setdefault("priced", [])
+state.setdefault("converted", set())       # row keys turned into auctions this session
+state.setdefault("convert_results", [])    # (kind, message) from the last bulk convert
 
 
 # ----------------------------------------------------------------- load + price
@@ -86,6 +98,8 @@ with st.sidebar:
                 max_listings=target, workers=workers, on_progress=show,
             )
             state["priced"] = []
+            state["converted"] = set()
+            state["convert_results"] = []
             found = len(state["listings"])
             notices.clear("load")
             if found < target:
@@ -144,6 +158,20 @@ with st.sidebar:
     keep_ratio = floor_mode.startswith("keep")
 
     st.divider()
+    st.header("Sitting listings")
+    stale_days = st.slider(
+        "Unsold this long counts as sitting (days)", 7, 90, settings.STALE_AFTER_DAYS,
+        help="Counted from when the listing went live, or from its last reprice here. "
+             "A sitting card is never raised, whatever the comps say: the market has "
+             "already turned that price down.")
+    stale_cut = st.slider("Cut sitting listings by (%)", 5, 40,
+                          int(settings.STALE_CUT_PCT), step=5,
+                          help="Or further, when comps say the card is worth less still.")
+    auction_after = st.slider(
+        "Suggest an auction after (days unsold)", stale_days, 180,
+        max(stale_days, settings.STALE_AUCTION_AFTER_DAYS))
+
+    st.divider()
     st.header("Filter")
     min_change = st.slider("Only show changes of at least (%)", 0, 100, 15, step=5)
     cooldown = st.slider(
@@ -170,10 +198,11 @@ if not state["priced"]:
 
 CARD_CATEGORIES = {SPORTS_CATEGORY[0], NON_SPORT_CATEGORY[0], TCG_CATEGORY[0]}
 
-priced_rows = state["priced"]
+priced_rows = [row for row in state["priced"] if row_key(row) not in state["converted"]]
 if cards_only:
     priced_rows = [row for row in priced_rows
                    if row.get("category_id") in CARD_CATEGORIES]
+priced_rows = apply_staleness(priced_rows, stale_days, stale_cut, auction_after)
 
 rows = movers(priced_rows, min_change_pct=min_change, sold_only=sold_only,
               cooldown_days=cooldown)
@@ -184,12 +213,22 @@ errors = [row for row in state["priced"] if row.get("error")]
 raises = [row for row in rows if row["delta"] > 0]
 drops = [row for row in rows if row["delta"] < 0]
 
-summary = st.columns(5)
+sitting = [row for row in priced_rows if row.get("stale")]
+
+summary = st.columns(6)
 summary[0].metric("Live listings", len(state["priced"]))
 summary[1].metric("Worth changing", len(rows))
 summary[2].metric("Raise", len(raises))
 summary[3].metric("Lower", len(drops))
-summary[4].metric("Net change", "${:+,.2f}".format(sum(r["delta"] for r in rows)))
+summary[4].metric("Sitting", len(sitting),
+                  help="Unsold {}+ days at their current price. These are only ever cut."
+                  .format(stale_days))
+summary[5].metric("Net change", "${:+,.2f}".format(sum(r["delta"] for r in rows)))
+held_raises = [row for row in priced_rows if row.get("raise_held")]
+if held_raises:
+    st.caption("{} raise(s) held back: {} sitting unsold, {} backed only by asking prices."
+               .format(len(held_raises), len([r for r in held_raises if r.get("stale")]),
+                       len([r for r in held_raises if not r.get("stale")])))
 
 held = [row for row in movers(priced_rows, min_change_pct=min_change,
                               sold_only=sold_only)
@@ -271,9 +310,25 @@ for row in visible:
                 "<span style='color:#888;font-size:0.78rem'>{}</span>".format(
                     row["title"][:88], direction, row["delta_pct"],
                     basis_class, basis_text, row.get("detail", "")[:70],
-                ),
+                ) + (' &nbsp; <span class="rp-badge rp-stale">sitting {:.0f}d</span>'.format(
+                    row["days_sitting"]) if row.get("stale") else "")
+                + (' &nbsp; <span class="rp-badge rp-stale">auction?</span>'
+                   if row.get("auction_pick") else ""),
                 unsafe_allow_html=True,
             )
+
+            facts = []
+            if row.get("days_listed") is not None:
+                facts.append("listed {:.0f} days ago".format(row["days_listed"]))
+            if row.get("watch_count"):
+                facts.append("{} watcher(s)".format(row["watch_count"]))
+            if row.get("comp_suggested") is not None and row["comp_suggested"] != row["suggested"]:
+                facts.append("comps alone: ${:,.2f}".format(row["comp_suggested"]))
+            # Escaped: two $ amounts in one caption render as LaTeX otherwise.
+            if facts:
+                st.caption(" · ".join(facts).replace("$", "\\$"))
+            if row.get("stale_note"):
+                st.caption("Why: " + row["stale_note"].replace("$", "\\$"))
 
             offers = (row.get("price_data") or {}).get("offers") or {}
             if offers.get("offer_sales"):
@@ -302,9 +357,9 @@ for row in visible:
             if not keep_ratio and offer_id:
                 st.caption("offer floor -> ${:,.2f}".format(
                     suggested_min_offer(float(st.session_state.get(
-                        "new_" + key, row["suggested"])))))
+                        new_key(row), row["suggested"])))))
             st.number_input("New price", min_value=0.99, step=0.50,
-                            value=float(row["suggested"]), key="new_" + key)
+                            value=float(row["suggested"]), key=new_key(row))
             st.checkbox("Update this listing", key="pick_" + key)
 
             # For cards handled elsewhere - repriced in Seller Hub, or simply judged
@@ -322,91 +377,127 @@ st.divider()
 st.subheader("Convert to auction")
 
 st.caption(
-    "eBay cannot change a live listing's format, so a conversion always ends the "
-    "fixed-price listing and creates a new auction from the same card. Only listings "
-    "CardFlow created can be converted - anything listed elsewhere has no offer here "
-    "to rebuild from."
+    "eBay cannot change a live listing's format, so a conversion ends the fixed-price "
+    "listing and puts the same card up as an auction. The fixed-price offer is kept, so "
+    "it can be republished if anything goes wrong. Only listings CardFlow created can "
+    "be converted here."
 )
 
-convertible = [row for row in rows if row.get("offer_id")]
+for kind, message in state["convert_results"]:
+    getattr(st, kind)(message)
 
-if not convertible:
-    st.caption("No convertible listings in the current view.")
+convertible = [row for row in priced_rows if row.get("offer_id") and not row.get("error")]
+show_all = st.checkbox("Show every convertible listing, not just sitting ones",
+                       key="convert_show_all")
+pool = convertible if show_all else [row for row in convertible if row.get("stale")]
+pool.sort(key=lambda r: -(r.get("days_sitting") or 0))
+
+if not pool:
+    st.caption("No sitting listings to convert. Tick the box above to see all of them.")
 else:
-    labels = {
-        "{} - ${:,.2f}".format(row["title"][:60], row["price"]): row
-        for row in convertible
-    }
-    chosen_label = st.selectbox("Listing", ["-"] + sorted(labels))
-    chosen = labels.get(chosen_label)
+    auction_controls = st.columns(3)
+    duration = auction_controls[0].selectbox(
+        "Auction length", DURATIONS, index=DURATIONS.index(DEFAULT_DURATION),
+        format_func=lambda d: d.replace("DAYS_", "") + " days", key="convert_duration")
+    end_day = auction_controls[1].selectbox(
+        "End day", ["As soon as it's listed"] + WEEKDAYS, key="convert_end_day",
+        help="Schedules each auction to end then. The card is off eBay until it starts.")
+    end_time = auction_controls[2].time_input(
+        "End time (Eastern)", dtime(20, 0), step=900, key="convert_end_time",
+        disabled=end_day not in WEEKDAYS)
 
-    if chosen:
-        advice = recommend_start_price(chosen.get("price_data") or {}, chosen["price"])
+    start_at = None
+    if end_day in WEEKDAYS:
+        try:
+            start_at = schedule_start(duration, WEEKDAYS.index(end_day),
+                                      end_time.hour, end_time.minute)
+        except ValueError as exc:
+            st.error(str(exc))
 
-        info_cols = st.columns(3)
-        info_cols[0].metric("Current price", "${:,.2f}".format(chosen["price"]))
-        info_cols[1].metric("Market", "${:,.2f}".format(advice["market_price"]))
-        info_cols[2].metric("Suggested start", "${:,.2f}".format(advice["start_price"]),
-                            "{:.0f}% of market".format(advice["ratio"] * 100))
+    advice = {row_key(r): recommend_start_price(r.get("price_data") or {}, r["price"])
+              for r in pool}
+    table = pd.DataFrame([{
+        "Convert": bool(r.get("auction_pick")) and r["price"] < settings.AUCTION_UNDER,
+        "Title": r["title"][:80],
+        "Price": r["price"],
+        "Unsold days": round(r["days_sitting"]) if r.get("days_sitting") is not None else None,
+        "Watchers": r.get("watch_count") or 0,
+        "Market": advice[row_key(r)]["market_price"],
+        "Opens at": advice[row_key(r)]["start_price"],
+        "Why": advice[row_key(r)]["reason"]
+               + ("" if advice[row_key(r)]["confident"] else " - NOT backed by solid sold comps"),
+        "key": row_key(r),
+    } for r in pool])
 
-        st.caption("Why: " + advice["reason"])
-        if not advice["confident"]:
-            st.warning("This suggestion is not based on solid sold comps. An auction "
-                       "ends at whatever the room pays, so a low opener on a thin "
-                       "market is a real risk.")
+    edited = st.data_editor(
+        table, key="convert_editor_{}".format(show_all), hide_index=True,
+        use_container_width=True,
+        disabled=["Title", "Price", "Unsold days", "Watchers", "Market", "Why", "key"],
+        column_config={
+            "Convert": st.column_config.CheckboxColumn(width="small"),
+            "Price": st.column_config.NumberColumn("Now", format="$%.2f"),
+            "Market": st.column_config.NumberColumn(format="$%.2f"),
+            "Opens at": st.column_config.NumberColumn(
+                format="$%.2f", min_value=float(settings.AUCTION_MIN_START), step=0.01),
+            "key": None,
+        },
+    )
+    st.caption(
+        "Pre-ticked: unsold {}+ days and under \\${:.0f}. An auction sells at the opening bid when one bidder "
+        "turns up, so check the opener on anything without solid sold comps. Watchers "
+        "mean interest: on those, sending an offer may beat an auction."
+        .format(auction_after, settings.AUCTION_UNDER))
 
-        auction_cols = st.columns(3)
-        start_price = auction_cols[0].number_input(
-            "Starting bid", min_value=0.99, step=0.50,
-            value=float(advice["start_price"]), key="auction_start")
-        duration = auction_cols[1].selectbox(
-            "Duration", DURATIONS, index=DURATIONS.index(DEFAULT_DURATION))
-        mode = auction_cols[2].radio(
-            "Original listing",
-            ["End it, keep the offer", "Delete it entirely"],
-            help="Keeping the offer means the fixed-price listing can be republished if "
-                 "the auction does not go up. Deleting removes it for good.",
-        )
+    chosen = edited[edited["Convert"]]
+    by_key = {row_key(r): r for r in pool}
+    go = st.columns([3, 2])
+    confirm = go[0].checkbox(
+        "End {} fixed-price listing(s) and start them as auctions{}".format(
+            len(chosen), " ending {} {}".format(end_day, end_time.strftime("%I:%M %p"))
+            if start_at else ""),
+        key="confirm_convert")
+    if go[1].button("Convert {} to auction".format(len(chosen)), type="primary",
+                    disabled=not confirm or chosen.empty or (end_day in WEEKDAYS and not start_at),
+                    use_container_width=True):
+        results = []
+        bar = st.progress(0.0, text="Converting...")
+        for done, (_, line) in enumerate(chosen.iterrows(), start=1):
+            row = by_key[line["key"]]
+            name = row["title"][:50]
+            typed = line["Opens at"]
+            opener = float(typed) if pd.notna(typed) else advice[line["key"]]["start_price"]
+            opener = round(max(opener, settings.AUCTION_MIN_START), 2)
+            try:
+                result = convert_to_auction(row["offer_id"], opener, duration=duration,
+                                            delete_original=False, start_at=start_at)
+                state["converted"].add(line["key"])
+                results.append(("success", "{}: auction {} opening at ${:,.2f}{}.".format(
+                    name, result["listing_id"] or "(scheduled)", opener,
+                    ", goes live {}".format(start_at.astimezone().strftime("%a %m/%d %I:%M %p"))
+                    if start_at else "")))
+            except Exception as exc:
+                results.append(("error", "{}: {} - if the fixed-price listing ended, "
+                                "republish it from Seller Hub.".format(name, exc)))
+            bar.progress(done / len(chosen), text="Converted {} of {}".format(done, len(chosen)))
+        bar.empty()
+        state["convert_results"] = results
+        st.rerun()
 
-        delete_original = mode.startswith("Delete")
+legacy_sitting = [row for row in priced_rows if not row.get("offer_id") and row.get("auction_pick")]
+if legacy_sitting:
+    with st.expander("{} sitting listing(s) made outside CardFlow - convert those in "
+                     "Seller Hub".format(len(legacy_sitting))):
+        for row in legacy_sitting:
+            st.markdown("- [{}]({}) - unsold {:.0f} days".format(
+                row["title"][:70], row.get("view_url") or "", row.get("days_sitting") or 0))
 
-        st.warning(
-            "This ends listing {} at ${:,.2f} and starts a {} auction at ${:,.2f}."
-            .format(chosen.get("listing_id") or chosen["offer_id"], chosen["price"],
-                    duration.replace("DAYS_", "") + "-day", start_price)
-        )
 
-        if st.checkbox("I understand this ends the live listing", key="confirm_auction"):
-            if st.button("Convert to auction", type="primary"):
-                notices.clear("auction")
-                try:
-                    with st.spinner("Ending the fixed-price listing and creating the auction..."):
-                        result = convert_to_auction(
-                            chosen["offer_id"], start_price,
-                            duration=duration, delete_original=delete_original,
-                        )
-                    notices.post("auction", "success",
-                                 "Auction live: listing {} starting at ${:,.2f} for {}."
-                                 .format(result["listing_id"], result["start_price"],
-                                         result["duration"].replace("DAYS_", "") + " days"))
-                    for step in result["steps"]:
-                        notices.post("auction", "caption", "- " + step)
-                    notices.post("auction", "caption",
-                                 "Re-run steps 1 and 2 to refresh the table.")
-                except Exception as exc:
-                    notices.post("auction", "error", str(exc))
-                    notices.post("auction", "caption",
-                                 "If the fixed-price listing was ended but the auction did "
-                                 "not go up, the card is not listed. Re-publish it from the "
-                                 "CardFlow page or Seller Hub.")
-
-# Outside the listing picker: a converted listing can drop out of it.
-notices.show("auction")
 
 
 # ----------------------------------------------------------------------- apply
 
-selected = [row for row in rows if st.session_state.get("pick_" + row_key(row))]
+selected = [row for row in rows if st.session_state.get("pick_" + row_key(row))
+            and row_key(row) not in state["converted"]]
 
 st.divider()
 st.subheader("Apply price updates")
@@ -425,7 +516,7 @@ else:
         for index, row in enumerate(selected, start=1):
             offer_id = row["offer_id"]
             key = row_key(row)
-            new_price = float(st.session_state.get("new_" + key, row["suggested"]))
+            new_price = float(st.session_state.get(new_key(row), row["suggested"]))
             # Captured before the in-place correction below, which rewrites row["price"].
             old_price = float(row["price"])
 

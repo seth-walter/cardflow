@@ -13,6 +13,7 @@ from typing import Any, Dict
 
 from config import settings
 from services.ebay_auth import ebay_request
+from services.ebay_offers import get_fulfillment_policy_id
 
 OFFER_URL = "https://api.ebay.com/sell/inventory/v1/offer"
 
@@ -137,8 +138,14 @@ def delete_offer(offer_id: str) -> None:
 
 def create_auction_offer(sku: str, category_id: str, start_price: float,
                          duration: str = DEFAULT_DURATION,
-                         listing_description: str = "") -> Dict[str, Any]:
-    """A new auction offer for a SKU that already carries images and item specifics."""
+                         listing_description: str = "",
+                         market_price: float = 0.0,
+                         start_at=None) -> Dict[str, Any]:
+    """A new auction offer for a SKU that already carries images and item specifics.
+
+    Shipping follows what the card is worth, not the opening bid: a $40 card opening at
+    $9.99 still sells for $40, and eBay will not let shipping go up once it has a bid.
+    """
     if duration not in DURATIONS:
         duration = DEFAULT_DURATION
 
@@ -157,16 +164,17 @@ def create_auction_offer(sku: str, category_id: str, start_price: float,
         },
         "listingPolicies": {
             "paymentPolicyId": settings.EBAY_PAYMENT_POLICY_ID,
-            "fulfillmentPolicyId": (
-                settings.EBAY_FULFILLMENT_POLICY_ID_OVER_20 if price >= 20
-                else settings.EBAY_FULFILLMENT_POLICY_ID_UNDER_20
-            ),
+            "fulfillmentPolicyId": get_fulfillment_policy_id(
+                max(price, float(market_price or 0)), "AUCTION"),
             "returnPolicyId": settings.EBAY_RETURN_POLICY_ID,
         },
     }
 
     if listing_description:
         payload["listingDescription"] = listing_description
+    if start_at is not None:
+        # A UTC datetime: eBay holds the listing and starts it then (scheduled listing).
+        payload["listingStartDate"] = start_at.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
     response = ebay_request(
         "POST", OFFER_URL,
@@ -186,8 +194,12 @@ def publish_offer(offer_id: str) -> Dict[str, Any]:
 
 def convert_to_auction(offer_id: str, start_price: float,
                        duration: str = DEFAULT_DURATION,
-                       delete_original: bool = False) -> Dict[str, Any]:
+                       delete_original: bool = False,
+                       start_at=None) -> Dict[str, Any]:
     """End a fixed-price listing and put the same card up as an auction.
+
+    With `start_at` (UTC) the auction is scheduled to go live then; the card is off
+    eBay in between.
 
     Ordering matters: the fixed-price listing is ended first, because eBay will not run
     two live listings for one SKU. If the auction then fails to publish, the original
@@ -213,7 +225,12 @@ def convert_to_auction(offer_id: str, start_price: float,
         delete_offer(offer_id)
         steps.append("deleted the original offer")
 
-    created = create_auction_offer(sku, category_id, start_price, duration, description)
+    try:
+        market = float(((original.get("pricingSummary") or {}).get("price") or {}).get("value") or 0)
+    except (TypeError, ValueError):
+        market = 0.0
+    created = create_auction_offer(sku, category_id, start_price, duration, description,
+                                   market_price=market, start_at=start_at)
     auction_offer_id = created.get("offerId")
 
     if not auction_offer_id:
@@ -235,6 +252,7 @@ def convert_to_auction(offer_id: str, start_price: float,
         "listing_id": listing_id,
         "start_price": round(float(start_price), 2),
         "duration": duration,
+        "start_at": start_at,
         "original_deleted": delete_original,
         "steps": steps,
     }

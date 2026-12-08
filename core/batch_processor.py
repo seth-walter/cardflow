@@ -1,6 +1,7 @@
 import uuid
 from typing import Any, Dict, Optional
 
+from config import settings
 from core.image_pairing import uploaded_file_to_data_url
 from core.listing_builder import build_comp_query, build_description, is_tcg_card
 from services.card_aspects import is_non_sport_card
@@ -24,6 +25,10 @@ from utils.json_utils import try_parse_json
 TCG_CATEGORY = ("183454", "CCG Individual Cards")
 NON_SPORT_CATEGORY = ("183050", "Trading Card Singles")   # Collectibles > Non-Sport
 SPORTS_CATEGORY = ("261328", "Trading Card Singles")      # Sports Mem > Sports Cards
+
+# Where an identified card is headed: an eBay draft, or the CollX pile (Card Dealer Pro).
+ROUTE_EBAY = "ebay"
+ROUTE_COLLX = "collx"
 
 
 def preferred_category(card_data):
@@ -91,6 +96,8 @@ def reupload_rotated_images(front_path, back_path, front_rotation: int, back_rot
 def process_scanned_card(front_file, back_file=None) -> Dict[str, Any]:
     """Identify one card, price it, and create its eBay draft offer.
 
+    Cards under COLLX_UNDER stop before the draft and come back routed to CollX.
+
     Runs on a background worker thread, so it must never touch Streamlit state.
     `back_file` is optional to support single-sided scans.
     """
@@ -141,41 +148,10 @@ def process_scanned_card(front_file, back_file=None) -> Dict[str, Any]:
     # so the UI offers per-image rotate buttons instead.
     image_urls = upload_card_images(front_file, back_file)
 
-    create_or_replace_inventory_item(
-        sku=sku,
-        title=title,
-        description=description,
-        category_id=category_id,
-        sport=clean_value(card_data.get("sport")),
-        league=clean_value(card_data.get("league")),
-        team=clean_value(card_data.get("team")),
-        condition_estimate=clean_value(card_data.get("condition_estimate")),
-        is_graded=bool(card_data.get("is_graded", False)),
-        image_urls=image_urls,
-        price_value=suggested_price,
-        card_data=card_data,
-        category_name=category_name,
-    )
-
-    listing_plan = choose_listing_format(price_data, suggested_price)
-    auction = listing_plan["format"] == "AUCTION"
-    best_offer_enabled = not auction
-    min_offer_price = suggested_min_offer(suggested_price)
-
-    offer_result = create_draft_offer(
-        sku=sku,
-        category_id=category_id,
-        price_value=suggested_price,
-        best_offer_enabled=best_offer_enabled,
-        min_offer_price=min_offer_price,
-        listing_format=listing_plan["format"],
-        auction_start_price=listing_plan.get("start_price"),
-        auction_duration=listing_plan.get("duration", ""),
-    )
-
-    return {
+    result = {
         "sku": sku,
-        "offer_id": offer_result.get("offerId"),
+        "offer_id": "",
+        "route": ROUTE_EBAY,
         "title": title,
         "description": description,
         "price": suggested_price,
@@ -186,12 +162,6 @@ def process_scanned_card(front_file, back_file=None) -> Dict[str, Any]:
         "review_reasons": price_data.get("review_reasons", []),
         "title_warnings": title_warnings(card_data),
         "price_detail": price_data.get("detail", ""),
-        "best_offer_enabled": best_offer_enabled,
-        "min_offer_price": min_offer_price,
-        "listing_format": listing_plan["format"],
-        "offer_format": listing_plan["format"],     # what the eBay draft was created as
-        "auction_start_price": listing_plan.get("start_price"),
-        "auction_reason": listing_plan.get("reason", ""),
         "category_id": category_id,
         "category_name": category_name,
         "card_name": clean_value(card_data.get("name"), "Unknown"),
@@ -205,6 +175,83 @@ def process_scanned_card(front_file, back_file=None) -> Dict[str, Any]:
         "card_data": card_data,
         "price_data": price_data,
         "image_urls": image_urls,
+    }
+
+    if goes_to_collx(result):
+        # No eBay inventory item or draft: the card waits in the CollX pile. Photos are
+        # still uploaded above, because the Card Dealer Pro export carries their URLs.
+        result["route"] = ROUTE_COLLX
+        return result
+
+    result.update(create_ebay_draft(result))
+    return result
+
+
+def goes_to_collx(card: Dict[str, Any]) -> bool:
+    """Cheap, confidently priced cards go to CollX instead of eBay.
+
+    A flagged price stays on eBay: the flag means nobody has checked that number, and a
+    misidentified card can price far under what it is worth.
+    """
+    threshold = settings.COLLX_UNDER
+    if threshold <= 0 or card.get("needs_review"):
+        return False
+    return float(card.get("price") or 0) < threshold
+
+
+def create_ebay_draft(card: Dict[str, Any]) -> Dict[str, Any]:
+    """Create the eBay inventory item and draft offer for an identified card.
+
+    Used by the scan pipeline, and later for a card moved out of the CollX pile.
+    Returns the fields to merge into the card.
+    """
+    card_data = card.get("card_data") or {}
+    price_data = card.get("price_data") or {}
+    price = float(card["price"])
+    # The format decides the parcel as well as the offer: an auction may be bid past
+    # the envelope limit, so a $15+ auction goes up boxed (see ships_boxed).
+    listing_plan = choose_listing_format(price_data, price)
+
+    create_or_replace_inventory_item(
+        sku=card["sku"],
+        title=card["title"],
+        description=card["description"],
+        category_id=card["category_id"],
+        sport=clean_value(card_data.get("sport")),
+        league=clean_value(card_data.get("league")),
+        team=clean_value(card_data.get("team")),
+        condition_estimate=clean_value(card_data.get("condition_estimate")),
+        is_graded=bool(card_data.get("is_graded", False)),
+        image_urls=card.get("image_urls") or [],
+        price_value=price,
+        card_data=card_data,
+        category_name=card.get("category_name", ""),
+        listing_format=listing_plan["format"],
+    )
+
+    best_offer_enabled = listing_plan["format"] != "AUCTION"
+    min_offer_price = suggested_min_offer(price)
+
+    offer_result = create_draft_offer(
+        sku=card["sku"],
+        category_id=card["category_id"],
+        price_value=price,
+        best_offer_enabled=best_offer_enabled,
+        min_offer_price=min_offer_price,
+        listing_format=listing_plan["format"],
+        auction_start_price=listing_plan.get("start_price"),
+        auction_duration=listing_plan.get("duration", ""),
+    )
+
+    return {
+        "route": ROUTE_EBAY,
+        "offer_id": offer_result.get("offerId"),
+        "best_offer_enabled": best_offer_enabled,
+        "min_offer_price": min_offer_price,
+        "listing_format": listing_plan["format"],
+        "offer_format": listing_plan["format"],     # what the eBay draft was created as
+        "auction_start_price": listing_plan.get("start_price"),
+        "auction_reason": listing_plan.get("reason", ""),
     }
 
 

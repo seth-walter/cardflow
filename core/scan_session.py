@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from config import settings
-from core.batch_processor import process_scanned_card
+from core.batch_processor import ROUTE_COLLX, create_ebay_draft, process_scanned_card
 from core.scan_ledger import lookup as ledger_lookup, record as ledger_record
 from core.scan_watcher import FolderWatcher
 from core.scanned_image import ScannedImage
@@ -26,6 +26,10 @@ STATUS_PROCESSING = "processing"
 STATUS_DRAFT = "draft"
 STATUS_PUBLISHED = "published"
 STATUS_ERROR = "error"
+# Priced under COLLX_UNDER: no eBay draft, waiting for the Card Dealer Pro export.
+STATUS_COLLX = "collx"
+# In a Card Dealer Pro export file; CDP imports it and sends it to CollX.
+STATUS_EXPORTED = "exported"
 
 
 class ScanSession:
@@ -304,7 +308,8 @@ class ScanSession:
                 pass  # a missing preview must not stop identification
 
             result = process_scanned_card(front, back)
-            result["status"] = STATUS_DRAFT
+            result["status"] = (STATUS_COLLX if result.get("route") == ROUTE_COLLX
+                                else STATUS_DRAFT)
             self.update_card(card_id, **result)
 
             # Only the front is remembered. It identifies the card, and recording backs
@@ -313,7 +318,10 @@ class ScanSession:
             ledger_record(front_path, sku=result.get("sku", ""),
                           title=result.get("title", ""),
                           offer_id=result.get("offer_id", "") or "")
-            self._log("Identified {}".format(result.get("title") or front.name))
+            self._log("Identified {}{}".format(
+                result.get("title") or front.name,
+                " - under ${:.0f}, to the CollX pile".format(settings.COLLX_UNDER)
+                if result["status"] == STATUS_COLLX else ""))
 
         except Exception as exc:
             self.update_card(
@@ -366,6 +374,40 @@ class ScanSession:
             self._save()
             return rotation
 
+    def move_to_ebay(self, card_id: str) -> bool:
+        """Take a card out of the CollX pile and give it an eBay draft after all.
+
+        Runs on the caller's thread: it is one card, and the result has to be on screen
+        when the button press finishes.
+        """
+        with self._lock:
+            card = self._cards_by_id.get(card_id)
+            if card is None or card.get("status") not in (STATUS_COLLX, STATUS_EXPORTED):
+                return False
+            snapshot = dict(card)
+
+        fields = create_ebay_draft(snapshot)
+        if not fields.get("offer_id"):
+            raise RuntimeError("eBay did not return a draft offer for {}".format(
+                snapshot.get("title") or card_id))
+        fields["status"] = STATUS_DRAFT
+        fields["collx_exported_at"] = ""
+        self.update_card(card_id, **fields)
+        self._log("Moved {} from the CollX pile to eBay".format(snapshot.get("title") or card_id))
+        return True
+
+    def mark_exported(self, card_ids, export_path: str) -> None:
+        with self._lock:
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+            for card_id in card_ids:
+                card = self._cards_by_id.get(card_id)
+                if card is not None and card.get("status") == STATUS_COLLX:
+                    card.update(status=STATUS_EXPORTED, collx_exported_at=stamp,
+                                collx_export_file=export_path)
+            self._log("Exported {} card(s) for Card Dealer Pro: {}".format(
+                len(card_ids), Path(export_path).name))
+            self._bump()
+
     def update_card(self, card_id: str, **fields) -> None:
         with self._lock:
             card = self._cards_by_id.get(card_id)
@@ -393,6 +435,8 @@ class ScanSession:
                 STATUS_DRAFT: 0,
                 STATUS_PUBLISHED: 0,
                 STATUS_ERROR: 0,
+                STATUS_COLLX: 0,
+                STATUS_EXPORTED: 0,
             }
             for card in self.cards:
                 status = card.get("status", STATUS_PROCESSING)
@@ -404,6 +448,8 @@ class ScanSession:
                 "drafts": counts[STATUS_DRAFT],
                 "published": counts[STATUS_PUBLISHED],
                 "errors": counts[STATUS_ERROR],
+                "collx": counts[STATUS_COLLX],
+                "collx_exported": counts[STATUS_EXPORTED],
                 "backlog": len(self.backlog),
                 "skipped_duplicates": self.skipped_duplicates,
                 "active_jobs": self.active_jobs,

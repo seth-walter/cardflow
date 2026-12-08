@@ -116,6 +116,11 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
   after eBay fees.
 - **Best Offer floors** set automatically (default 20% of price). Switching a card to
   Buy It Now turns offers on.
+- **Boxed shipping for auctions that could pass $20.** eBay won't let you raise shipping
+  once an auction has a bid, and eBay Standard Envelope stops at $20. So auctions for
+  cards worth $15 or more (`AUCTION_BOXED_FROM`) list with your over-$20 shipping policy
+  and package size from the start, even when the opening bid is low. Buy It Now keeps
+  the $20 line, since it can't sell above its price.
 
 ### Publishing
 - **Review screen** for every card: edit title, price, description, format, offers and
@@ -129,6 +134,18 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
 - **Scan cleanup:** published scans are moved to a `published` subfolder (or deleted) so
   the next stack starts clean.
 - **Discord-ready rows** (`$ebay view <url>`) for every new listing.
+
+### CollX pile (Card Dealer Pro)
+- **Cheap cards skip eBay.** With `COLLX_UNDER` set (say `20`), a card priced under it
+  gets no eBay draft. It lands in the CollX pile instead, with its title, price and photos.
+- **Price-review cards stay on eBay**, so a misidentified card can't land in the cheap
+  pile on a bad price.
+- **One-click CSV export** for Card Dealer Pro. In CDP, go to Inventory → Import →
+  Import from CSV, then send the cards to CollX from CDP. CollX has no public API, so
+  Card Dealer Pro (owned by CollX) is the bulk route.
+- **CDP's exact columns:** save CDP's template (Get Template on that import screen) as
+  `config/cdp_template.csv` and the export fills its columns by name.
+- **Move to eBay** on any pile card creates its eBay draft after all.
 
 ### Repricer page
 - Loads your live listings and prices each one fresh, using the same pricing as new scans.
@@ -147,6 +164,23 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
   sells). Set the ad rate per listing, update it or stop promoting, or promote every
   suggested listing at once.
 - Convert to auction from the same page.
+
+### Ended Auctions page
+- **Bulk relist** auctions that ended with no bids, or whose buyer didn't pay within
+  eBay's 4-day window. In one pass you can:
+  - lower no-bid openers by a percent (default 20%, never below your floor);
+  - change the auction length;
+  - schedule them all to end on a chosen day and time (Eastern);
+  - rebuild titles with the current title builder.
+- Unpaid auctions keep their opening bid, since they had a real bidder.
+- Edit any title or opening bid in the table before relisting. CardFlow counts how many
+  times each card has been relisted.
+- A rebuilt title is only used if it keeps every word of the old one. Item specifics
+  are thinner than the original scan and can carry the wrong year.
+- **Ship these boxed** lists sales over $20 that were listed on envelope shipping. Ship
+  those tracked in a box, because eBay won't sell an envelope label over $20.
+- Only CardFlow-made listings can be relisted here. Seller Hub ones are linked so you
+  can relist them there.
 
 ---
 
@@ -370,6 +404,15 @@ The ones people usually change:
 | `AUCTION_UNDER` | `50` | Cards priced below this start as auctions (`0` = never) |
 | `AUCTION_DURATION` | `DAYS_7` | `DAYS_1`, `3`, `5`, `7` or `10` |
 | `AUCTION_MIN_START` | `0.99` | Lowest opening bid you'll accept |
+| `AUCTION_BOXED_FROM` | `15` | Auctions for cards worth this or more list with boxed shipping |
+| `RELIST_PRICE_CUT_PCT` | `20` | How much lower a no-bid auction reopens when relisted |
+| `STALE_AFTER_DAYS` | `21` | Repricer: days unsold at a price before a listing counts as sitting. Sitting listings are never raised, only cut |
+| `STALE_CUT_PCT` | `15` | Repricer: how much a sitting listing is cut (more if comps say lower) |
+| `STALE_AUCTION_AFTER_DAYS` | `45` | Repricer: days unsold before a listing is suggested for auction (pre-ticked under `AUCTION_UNDER`) |
+| `RELIST_LOOKBACK_DAYS` | `30` | How far back the Ended Auctions page looks (max 60) |
+| `UNPAID_AFTER_DAYS` | `4` | Days without payment before a sale counts as unpaid |
+| `COLLX_UNDER` | `0` | Cards priced below this skip eBay and go to the CollX pile (`0` = off) |
+| `CDP_TEMPLATE_PATH` | `config/cdp_template.csv` | Card Dealer Pro's import template, for exact export columns |
 | `MIN_OFFER_RATIO` | `0.20` | Best Offers below this share of price are auto-declined |
 | `SOLDCOMPS_OFFER_MODE` | `include` | Count accepted Best Offers as comps: `include`, `exclude`, `prefer` |
 | `MIN_COMPS_FOR_CONFIDENCE` | `3` | Fewer comps than this flags NEEDS PRICE REVIEW |

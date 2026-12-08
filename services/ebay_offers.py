@@ -4,11 +4,26 @@ from config import settings
 from services.ebay_auth import ebay_request
 
 
-def get_fulfillment_policy_id(price_value: float) -> str:
-    if price_value <= 20:
-        policy_id = settings.EBAY_FULFILLMENT_POLICY_ID_UNDER_20
-    else:
+def ships_boxed(price_value: float, listing_format: str = "FIXED_PRICE") -> bool:
+    """Whether a card worth `price_value` lists with boxed, tracked shipping.
+
+    Buy It Now cannot sell above its price, so it keeps the $20 envelope line. An
+    auction can be bid past it, and eBay blocks raising shipping once there is a bid,
+    so auctions switch to boxed from AUCTION_BOXED_FROM. The shipping policy and the
+    package size both follow this, so calculated shipping quotes the right parcel.
+    """
+    value = float(price_value or 0)
+    if listing_format == "AUCTION":
+        return value >= settings.AUCTION_BOXED_FROM
+    return value > 20
+
+
+def get_fulfillment_policy_id(price_value: float, listing_format: str = "FIXED_PRICE") -> str:
+    """Envelope or boxed shipping policy; see ships_boxed."""
+    if ships_boxed(price_value, listing_format):
         policy_id = settings.EBAY_FULFILLMENT_POLICY_ID_OVER_20
+    else:
+        policy_id = settings.EBAY_FULFILLMENT_POLICY_ID_UNDER_20
 
     if not policy_id:
         raise RuntimeError("Missing fulfillment policy ID in .env")
@@ -81,7 +96,7 @@ def build_offer_payload(
 
     policies = {
         "paymentPolicyId": settings.EBAY_PAYMENT_POLICY_ID,
-        "fulfillmentPolicyId": get_fulfillment_policy_id(price_value),
+        "fulfillmentPolicyId": get_fulfillment_policy_id(price_value, listing_format),
         "returnPolicyId": settings.EBAY_RETURN_POLICY_ID,
     }
 

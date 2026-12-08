@@ -112,9 +112,46 @@ AUCTION_DURATION = os.getenv("AUCTION_DURATION", "DAYS_7")
 # The lowest opening bid you will accept, whatever the comps say. Set it to what a
 # card costs you to list, sell and ship so no auction can lose money.
 AUCTION_MIN_START = float(os.getenv("AUCTION_MIN_START", "0.99"))
+# Auctions for cards worth at least this get the boxed (OVER_20) shipping policy from
+# the start. eBay will not let shipping be raised once an auction has a bid, so a card
+# that might be bid past $20 - where eBay Standard Envelope stops - has to list boxed.
+# Buy It Now keeps the plain $20 line: it cannot sell above its price.
+AUCTION_BOXED_FROM = float(os.getenv("AUCTION_BOXED_FROM", "15"))
+# Sales above this need tracked, boxed shipping (eBay Standard Envelope's item limit).
+ENVELOPE_MAX_SALE = float(os.getenv("ENVELOPE_MAX_SALE", "20"))
+
+# Relisting auctions that ended unsold or unpaid (Ended Auctions page).
+RELIST_PRICE_CUT_PCT = float(os.getenv("RELIST_PRICE_CUT_PCT", "20"))
+RELIST_LOOKBACK_DAYS = int(os.getenv("RELIST_LOOKBACK_DAYS", "30"))
+# eBay cancels an unpaid order after 4 days; until then the buyer can still pay.
+UNPAID_AFTER_DAYS = int(os.getenv("UNPAID_AFTER_DAYS", "4"))
+RELIST_HISTORY_PATH = os.getenv("RELIST_HISTORY_PATH", str(
+    Path(__file__).resolve().parents[1] / "data" / "relist_history.json"))
+
+# Repricer: a listing that has sat this long at its price without selling is "sitting".
+# The market has already answered - comps that say raise it are wrong for this card -
+# so a sitting listing is never raised, only cut by STALE_CUT_PCT (or more if comps
+# say lower). Past STALE_AUCTION_AFTER_DAYS it is also suggested for an auction.
+STALE_AFTER_DAYS = int(os.getenv("STALE_AFTER_DAYS", "21"))
+STALE_CUT_PCT = float(os.getenv("STALE_CUT_PCT", "15"))
+STALE_AUCTION_AFTER_DAYS = int(os.getenv("STALE_AUCTION_AFTER_DAYS", "45"))
+
 # eBay's trading-card final value fee, used to show what an opening bid nets.
 EBAY_FEE_RATE = float(os.getenv("EBAY_FEE_RATE", "0.1325"))
 EBAY_FEE_FIXED = float(os.getenv("EBAY_FEE_FIXED", "0.40"))
+
+# --- CollX via Card Dealer Pro --------------------------------------------------
+# Cards priced under this skip eBay: no draft is created, and they wait in the CollX
+# pile for a CSV export that Card Dealer Pro imports and sends to CollX. 0 turns it off.
+# Cards flagged NEEDS PRICE REVIEW always stay on eBay, so a misread $80 card cannot
+# slip into the cheap pile on a bad price.
+COLLX_UNDER = float(os.getenv("COLLX_UNDER", "0"))
+# Where the exports are written. A copy of CDP's own template here (Inventory -> Import
+# -> Import from CSV -> Get Template) makes the export use its exact columns.
+COLLX_EXPORT_DIR = os.getenv("COLLX_EXPORT_DIR", str(Path(__file__).resolve().parents[1]
+                                                      / "data" / "collx_exports"))
+CDP_TEMPLATE_PATH = os.getenv("CDP_TEMPLATE_PATH", str(Path(__file__).resolve().parents[1]
+                                                        / "config" / "cdp_template.csv"))
 
 # --- optional lookups ----------------------------------------------------------
 # pokemontcg.io works without a key, at a lower rate limit.

@@ -2,6 +2,7 @@ from typing import Any, Dict, List, Optional
 
 from services.ebay_auth import ebay_request
 from services.card_aspects import build_card_aspects
+from services.ebay_offers import ships_boxed
 
 
 TRACKED_THRESHOLD = 20.0
@@ -213,11 +214,12 @@ def build_condition_fields(
         "conditionDescriptors": [],
     }
 
-def get_package_details(price_value: Optional[float]) -> Dict[str, Any]:
+def get_package_details(price_value: Optional[float],
+                        listing_format: str = "FIXED_PRICE") -> Dict[str, Any]:
     if price_value is None:
         price_value = 0
 
-    if float(price_value) > TRACKED_THRESHOLD:
+    if ships_boxed(price_value, listing_format):
         # Tracked shipping
         return {
             "dimensions": {
@@ -260,6 +262,7 @@ def build_inventory_payload(
     price_value: Optional[float] = None,
     card_data: Optional[Dict[str, Any]] = None,
     category_name: str = "",
+    listing_format: str = "FIXED_PRICE",
 ) -> Dict[str, Any]:
 
     enriched_card_data = dict(card_data or {})
@@ -324,7 +327,7 @@ def build_inventory_payload(
             }
         },
         "condition": condition_fields["condition"],
-        "packageWeightAndSize": get_package_details(price_value),
+        "packageWeightAndSize": get_package_details(price_value, listing_format),
         "product": {
             "title": title,
             "description": description,
@@ -355,6 +358,7 @@ def create_or_replace_inventory_item(
     price_value: Optional[float] = None,
     card_data: Optional[Dict[str, Any]] = None,
     category_name: str = "",
+    listing_format: str = "FIXED_PRICE",
 ) -> None:
     headers = {
         "Content-Type": "application/json",
@@ -374,6 +378,7 @@ def create_or_replace_inventory_item(
         price_value=price_value,
         card_data=card_data,
         category_name=category_name,
+        listing_format=listing_format,
     )
 
     ebay_request(

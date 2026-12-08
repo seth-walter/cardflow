@@ -87,7 +87,7 @@ def main():
     check("no uncaught exception", not at.exception, [e.value for e in at.exception])
     check("title rendered", any("CardFlow" in str(t.value) for t in at.title))
     check("idle prompt shown", "Start" in body_text(at))
-    check("6 status metrics", len(at.metric) == 6, len(at.metric))
+    check("7 status metrics", len(at.metric) == 7, len(at.metric))
 
     print("\n2. Start watching a folder")
     at.sidebar.text_input[0].set_value(str(inbox)).run()

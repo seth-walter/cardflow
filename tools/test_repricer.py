@@ -317,7 +317,7 @@ def main():
     # works. Writing it AFTER is what raises, so only ordering matters.
     # The key expression changed when legacy listings (no offer id) were supported.
     for prefix, widget_marker in (("pick_", 'key="pick_" + key'),
-                                  ("new_", 'key="new_" + key')):
+                                  ("new_", 'key=new_key(row)')):
         drawn_at = next((i for i, line in enumerate(page_lines) if widget_marker in line), None)
         check("widget " + prefix + " is drawn somewhere", drawn_at is not None, drawn_at)
 

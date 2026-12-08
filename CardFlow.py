@@ -24,12 +24,15 @@ from utils.text_utils import ebay_safe
 from services.comp_links import build_comp_links
 from core.scan_ledger import count as ledger_count, forget_all as ledger_forget
 from core.scan_session import (
+    STATUS_COLLX,
     STATUS_DRAFT,
     STATUS_ERROR,
+    STATUS_EXPORTED,
     STATUS_PROCESSING,
     STATUS_PUBLISHED,
     ScanSession,
 )
+from services.cdp_export import read_template, write_export
 from services.ebay_auction import net_after_fees, recommend_start_price
 from services.ebay_inventory import create_or_replace_inventory_item
 from services.parallel_refs import learn_from_published
@@ -55,6 +58,7 @@ st.markdown(
     .badge-published  { background: rgba(39,174,96,0.18);  color: #1e8449; }
     .badge-error      { background: rgba(235,87,87,0.18);  color: #c0392b; }
     .badge-review     { background: rgba(241,196,15,0.20); color: #9a7d0a; }
+    .badge-collx      { background: rgba(26,188,156,0.18); color: #148f77; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -83,6 +87,8 @@ BADGE_LABELS = {
     STATUS_DRAFT: ("badge-draft", "DRAFT READY"),
     STATUS_PUBLISHED: ("badge-published", "PUBLISHED"),
     STATUS_ERROR: ("badge-error", "ERROR"),
+    STATUS_COLLX: ("badge-collx", "COLLX PILE"),
+    STATUS_EXPORTED: ("badge-collx", "EXPORTED FOR COLLX"),
 }
 
 
@@ -320,12 +326,19 @@ stats = session.stats()
 st.title("🃏 CardFlow")
 st.caption("Scan a stack on the fi-7160 — cards land here and identify themselves as they feed.")
 
-metric_cols = st.columns(6)
+metric_cols = st.columns(7)
 metric_cols[0].metric("Cards", "{} / {}".format(stats["total"], stats["max_cards"]))
 metric_cols[1].metric("Identifying", stats["processing"])
 metric_cols[2].metric("Drafts ready", stats["drafts"])
 metric_cols[3].metric("Published", stats["published"])
 metric_cols[4].metric("Errors", stats["errors"])
+metric_cols[6].metric(
+    "CollX pile", stats["collx"],
+    delta="{} exported".format(stats["collx_exported"]) if stats["collx_exported"] else None,
+    delta_color="off",
+    help="Cards under ${:.0f} (COLLX_UNDER) wait here for the Card Dealer Pro export."
+    .format(settings.COLLX_UNDER) if settings.COLLX_UNDER > 0 else "Off: COLLX_UNDER is 0.",
+)
 metric_cols[5].metric(
     "Images queued", stats["backlog"],
     delta="{} dup skipped".format(stats["skipped_duplicates"]) if stats["skipped_duplicates"] else None,
@@ -500,6 +513,10 @@ def render_card_details(card_id: str) -> None:
 
     ensure_widget_defaults(card)
 
+    if status in (STATUS_COLLX, STATUS_EXPORTED):
+        render_collx_details(card)
+        return
+
     st.caption(
         "SKU {} · Offer {} · {} ({}) · price source: {}".format(
             card.get("sku", "—"), card.get("offer_id", "—"),
@@ -603,6 +620,56 @@ def render_card_details(card_id: str) -> None:
             with detail_cols[1]:
                 st.caption("Detected card data")
                 st.json(card_data, expanded=False)
+
+
+def render_collx_details(card) -> None:
+    """A card in the CollX pile: title and price for the export, or back to eBay."""
+    card_id = card["id"]
+    exported = card.get("status") == STATUS_EXPORTED
+
+    if exported:
+        st.caption("In {} ({}). Import that file in Card Dealer Pro, then send it to "
+                   "CollX.".format(Path(card.get("collx_export_file", "")).name or "an export",
+                                   card.get("collx_exported_at", "")))
+    else:
+        st.caption("Priced under ${:.0f}, so no eBay draft was made. It goes out in the next "
+                   "Card Dealer Pro export.".format(settings.COLLX_UNDER))
+
+    st.text_input("Title", key="title_" + card_id, disabled=exported)
+    cols = st.columns([1, 1, 2])
+    cols[0].number_input("Price", min_value=0.99, step=0.50, key="price_" + card_id,
+                         disabled=exported)
+    if cols[1].button("Move to eBay", key="to_ebay_" + card_id,
+                      help="Create an eBay draft for this card instead."):
+        try:
+            with st.spinner("Creating the eBay draft..."):
+                session.update_card(
+                    card_id,
+                    title=trim_title(st.session_state.get("title_" + card_id) or card.get("title")),
+                    price=float(st.session_state.get("price_" + card_id) or card.get("price")),
+                )
+                session.move_to_ebay(card_id)
+            # Re-seed the edit widgets from the new draft's format and offer settings.
+            st.session_state.pop("seeded_" + card_id, None)
+            st.rerun(scope="app")
+        except Exception as exc:
+            st.error("Could not create the eBay draft: {}".format(exc))
+
+    price_data = card.get("price_data") or {}
+    if price_data.get("detail"):
+        cols[2].caption("Price from {}: {}".format(price_data.get("source", "-"),
+                                                   price_data.get("detail", "")))
+    for warning in card.get("title_warnings") or []:
+        st.warning("Check the title: " + warning)
+
+
+def collect_collx_item(card):
+    """A pile card with its current title and price edits, ready to export."""
+    card_id = card["id"]
+    item = dict(card)
+    item["title"] = trim_title(st.session_state.get("title_" + card_id) or card.get("title"))
+    item["price"] = float(st.session_state.get("price_" + card_id) or card.get("price") or 0.99)
+    return item
 
 
 if cards:
@@ -796,6 +863,7 @@ def publish_items(items, scan_mode: str):
                     price_value=item["price"],
                     card_data=item["card_data"],
                     category_name=item["category_name"],
+                    listing_format=item["listing_format"],
                 )
                 offer_terms = dict(
                     sku=item["sku"],
@@ -997,6 +1065,63 @@ if ready_to_publish:
 
 notices.show("publish")
 show_publish_failures()
+
+
+# ------------------------------------------------------------------- CollX pile
+
+collx_pile = [card for card in cards if card.get("status") == STATUS_COLLX]
+
+if collx_pile or st.session_state.get("last_cdp_export"):
+    st.divider()
+    st.subheader("CollX pile (Card Dealer Pro)")
+
+    if read_template() is None:
+        st.caption("No Card Dealer Pro template saved, so the export uses CardFlow's own "
+                   "columns and CDP may ask you to match them up. Save CDP's template (Inventory "
+                   "-> Import -> Import from CSV -> Get Template) as `{}` to export in its exact "
+                   "format.".format(settings.CDP_TEMPLATE_PATH))
+
+    export_cols = st.columns([2, 5])
+    if export_cols[0].button("Export {} card(s) for Card Dealer Pro".format(len(collx_pile)),
+                             type="primary", disabled=not collx_pile,
+                             use_container_width=True):
+        items = [collect_collx_item(card) for card in collx_pile]
+        try:
+            result = write_export(items)
+        except Exception as exc:
+            notices.post("collx", "error", "Export failed: {}".format(exc))
+        else:
+            for item in items:
+                session.update_card(item["id"], title=item["title"], price=item["price"])
+            session.mark_exported([item["id"] for item in items], result["path"])
+            st.session_state["last_cdp_export"] = result["path"]
+            scan_mode = st.session_state.get("scan_mode", SCAN_ARCHIVE)
+            moved, problems = retire_scans(items, scan_mode)
+            notices.post("collx", "success", "Wrote {} card(s) to {}.".format(
+                result["rows"], result["path"]))
+            if result["unmatched_columns"]:
+                notices.post("collx", "caption", "Left blank (CardFlow has nothing for them): "
+                             + ", ".join(result["unmatched_columns"]))
+            if moved:
+                notices.post("collx", "caption", "{} scan file(s) {} the watch folder.".format(
+                    moved, "deleted from" if scan_mode == SCAN_DELETE else "moved out of"))
+            if problems:
+                notices.post("collx", "warning", "Some scans could not be cleared: " + problems)
+            st.rerun()
+
+    export_cols[1].caption(
+        "Then in Card Dealer Pro: Inventory -> Import -> Import from CSV, upload the file, "
+        "and send the cards to CollX from there. Exported scans are {}, as with publishing."
+        .format({SCAN_KEEP: "left in the folder", SCAN_DELETE: "deleted"}.get(
+            st.session_state.get("scan_mode", SCAN_ARCHIVE), "moved to the 'published' subfolder")))
+
+    last_export = st.session_state.get("last_cdp_export")
+    if last_export and Path(last_export).exists():
+        st.download_button("Download {}".format(Path(last_export).name),
+                           Path(last_export).read_bytes(), file_name=Path(last_export).name,
+                           mime="text/csv", key="download_cdp_export")
+
+notices.show("collx")
 
 
 # ---------------------------------------------------------------- activity log

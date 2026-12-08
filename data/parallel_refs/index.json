@@ -78,12 +78,6 @@
   "added": "2026-11-11"
  },
  {
-  "label": "Green",
-  "file": "green_1794420952455.jpg",
-  "source": "card-38ffcd105a7e",
-  "added": "2026-11-11"
- },
- {
   "label": "Orange",
   "file": "orange_1794420952494.jpg",
   "source": "card-8a5d3c0e4715",
@@ -99,12 +93,6 @@
   "label": "Gold",
   "file": "gold_1794421410216.jpg",
   "source": "card-5a4a1097a524",
-  "added": "2026-11-11"
- },
- {
-  "label": "Green",
-  "file": "green_1794421410312.jpg",
-  "source": "card-d08483423478",
   "added": "2026-11-11"
  },
  {
@@ -250,5 +238,17 @@
   "file": "blue-checker-flag_1794433253368.jpg",
   "source": "card-9b14d9af1695",
   "added": "2026-11-11"
+ },
+ {
+  "label": "Green",
+  "file": "green_1795485452401.jpg",
+  "source": "card-4954c93fe8c5",
+  "added": "2026-11-23"
+ },
+ {
+  "label": "Green",
+  "file": "green_1795485452538.jpg",
+  "source": "card-0b052f5e5951",
+  "added": "2026-11-23"
  }
 ]
