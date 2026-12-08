@@ -67,6 +67,11 @@ state.setdefault("listings", [])
 state.setdefault("priced", [])
 state.setdefault("converted", set())       # row keys turned into auctions this session
 state.setdefault("convert_results", [])    # (kind, message) from the last bulk convert
+# Convert table drawn tall enough to need no scrolling of its own (its scroll position
+# jumped back to row 1 on edits). Resizing a data editor gives it a new identity and
+# wipes the opening bids typed into it, so a session that already has a table keeps
+# the old size until its next Load.
+state.setdefault("convert_full_height", not state["priced"])
 
 
 # ----------------------------------------------------------------- load + price
@@ -100,6 +105,7 @@ with st.sidebar:
             state["priced"] = []
             state["converted"] = set()
             state["convert_results"] = []
+            state["convert_full_height"] = True
             found = len(state["listings"])
             notices.clear("load")
             if found < target:
@@ -449,9 +455,12 @@ else:
         "key": row_key(r),
     } for r in pool])
 
+    # 35px per row plus the header. Past 100 rows it scrolls inside again rather than
+    # run the page for metres.
+    full_height = (min(len(table), 100) + 1) * 35 + 3 if state["convert_full_height"] else None
     edited = st.data_editor(
         table, key="convert_editor_{}".format(show_all), hide_index=True,
-        use_container_width=True,
+        use_container_width=True, height=full_height,
         disabled=["Title", "Price", "Unsold days", "Watchers", "Market", "Why", "key"],
         column_config={
             "Convert": st.column_config.CheckboxColumn(width="small"),

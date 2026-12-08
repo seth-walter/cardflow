@@ -91,6 +91,20 @@ def main():
     check("converts it", "Convert 1 to auction" in labels, labels)
     check("price update unchanged", "Update 1 live listing(s) on eBay" in labels, labels)
 
+    print("\n3. Convert table shows every row (no scroll of its own to lose)")
+    at = page_with([])
+    editor = at.get("arrow_data_frame")[0].proto
+    check("a session already holding a table keeps its size (and typed bids)",
+          editor.height == 0, editor.height)
+
+    at = AppTest.from_file(str(ROOT / "pages" / "1_Repricer.py"), default_timeout=60)
+    at.run()  # a fresh session, before anything is loaded
+    at.session_state["listings"] = list(PRICED)
+    at.session_state["priced"] = [dict(r) for r in PRICED]
+    at.run()
+    editor = at.get("arrow_data_frame")[0].proto
+    check("a fresh session sizes the table to its rows", editor.height == 2 * 35 + 3, editor.height)
+
     print("\n{} failure(s)".format(len(failures)))
     for label in failures:
         print("  - " + label)
