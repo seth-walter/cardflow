@@ -91,19 +91,34 @@ def main():
     check("converts it", "Convert 1 to auction" in labels, labels)
     check("price update unchanged", "Update 1 live listing(s) on eBay" in labels, labels)
 
-    print("\n3. Convert table shows every row (no scroll of its own to lose)")
-    at = page_with([])
-    editor = at.get("arrow_data_frame")[0].proto
-    check("a session already holding a table keeps its size (and typed bids)",
-          editor.height == 0, editor.height)
-
+    print("\n3. Convert table keeps its identity (and typed bids) between runs")
+    # Two sitting cards of nearly the same age. Ages are recounted every run, so the
+    # older one can change between runs - which used to reorder the table, make it a
+    # new widget, and wipe every opening bid typed into it.
+    pair = [listing("A", "Card A", 30.0, 24.0, 60), listing("B", "Card B", 31.0, 25.0, 61)]
     at = AppTest.from_file(str(ROOT / "pages" / "1_Repricer.py"), default_timeout=60)
-    at.run()  # a fresh session, before anything is loaded
-    at.session_state["listings"] = list(PRICED)
-    at.session_state["priced"] = [dict(r) for r in PRICED]
+    at.session_state["listings"] = list(pair)
+    at.session_state["priced"] = [dict(r) for r in pair]
     at.run()
-    editor = at.get("arrow_data_frame")[0].proto
-    check("a fresh session sizes the table to its rows", editor.height == 2 * 35 + 3, editor.height)
+
+    def editor_state(at):
+        proto = at.get("arrow_data_frame")[0].proto
+        return proto.id, list(at.session_state["convert_table"][1]["Title"])
+
+    first_id, first_order = editor_state(at)
+    at.session_state["priced"] = [dict(pair[0], start_time=started(62)), dict(pair[1])]
+    at.run()
+    second_id, second_order = editor_state(at)
+    check("ages crossing does not reorder the table", first_order == second_order,
+          (first_order, second_order))
+    check("same widget, so typed bids survive", first_id == second_id, (first_id, second_id))
+
+    at.session_state["priced"] = [dict(pair[0], price=28.0, start_time=started(62)), dict(pair[1])]
+    at.run()
+    third_id, _ = editor_state(at)
+    table = at.session_state["convert_table"][1]
+    check("a real change (new price) rebuilds the table", third_id != second_id
+          and 28.0 in list(table["Price"]), list(table["Price"]))
 
     print("\n{} failure(s)".format(len(failures)))
     for label in failures:

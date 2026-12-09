@@ -67,11 +67,6 @@ state.setdefault("listings", [])
 state.setdefault("priced", [])
 state.setdefault("converted", set())       # row keys turned into auctions this session
 state.setdefault("convert_results", [])    # (kind, message) from the last bulk convert
-# Convert table drawn tall enough to need no scrolling of its own (its scroll position
-# jumped back to row 1 on edits). Resizing a data editor gives it a new identity and
-# wipes the opening bids typed into it, so a session that already has a table keeps
-# the old size until its next Load.
-state.setdefault("convert_full_height", not state["priced"])
 
 
 # ----------------------------------------------------------------- load + price
@@ -105,7 +100,6 @@ with st.sidebar:
             state["priced"] = []
             state["converted"] = set()
             state["convert_results"] = []
-            state["convert_full_height"] = True
             found = len(state["listings"])
             notices.clear("load")
             if found < target:
@@ -442,25 +436,37 @@ else:
 
     advice = {row_key(r): recommend_start_price(r.get("price_data") or {}, r["price"])
               for r in pool}
-    table = pd.DataFrame([{
-        "Convert": bool(r.get("auction_pick")) and r["price"] < settings.AUCTION_UNDER,
-        "Title": r["title"][:80],
-        "Price": r["price"],
-        "Unsold days": round(r["days_sitting"]) if r.get("days_sitting") is not None else None,
-        "Watchers": r.get("watch_count") or 0,
-        "Market": advice[row_key(r)]["market_price"],
-        "Opens at": advice[row_key(r)]["start_price"],
-        "Why": advice[row_key(r)]["reason"]
-               + ("" if advice[row_key(r)]["confident"] else " - NOT backed by solid sold comps"),
-        "key": row_key(r),
-    } for r in pool])
+    # The table is built once and reused until something real changes. A data editor
+    # whose data differs at all from the last run is a new widget: Streamlit throws
+    # away every bid typed into it and scrolls it back to row 1. Days unsold are
+    # recounted against the clock on every run, so rebuilding each time reshuffled
+    # cards of similar age and wiped the edits.
+    signature = (show_all, auction_after, settings.AUCTION_UNDER, tuple(sorted(
+        (row_key(r), r["price"], r.get("watch_count") or 0, bool(r.get("auction_pick")),
+         advice[row_key(r)]["start_price"], advice[row_key(r)]["market_price"],
+         advice[row_key(r)]["reason"], advice[row_key(r)]["confident"])
+        for r in pool)))
+    cached = state.get("convert_table")
+    if cached and cached[0] == signature:
+        table = cached[1]
+    else:
+        table = pd.DataFrame([{
+            "Convert": bool(r.get("auction_pick")) and r["price"] < settings.AUCTION_UNDER,
+            "Title": r["title"][:80],
+            "Price": r["price"],
+            "Unsold days": round(r["days_sitting"]) if r.get("days_sitting") is not None else None,
+            "Watchers": r.get("watch_count") or 0,
+            "Market": advice[row_key(r)]["market_price"],
+            "Opens at": advice[row_key(r)]["start_price"],
+            "Why": advice[row_key(r)]["reason"]
+                   + ("" if advice[row_key(r)]["confident"] else " - NOT backed by solid sold comps"),
+            "key": row_key(r),
+        } for r in pool])
+        state["convert_table"] = (signature, table)
 
-    # 35px per row plus the header. Past 100 rows it scrolls inside again rather than
-    # run the page for metres.
-    full_height = (min(len(table), 100) + 1) * 35 + 3 if state["convert_full_height"] else None
     edited = st.data_editor(
         table, key="convert_editor_{}".format(show_all), hide_index=True,
-        use_container_width=True, height=full_height,
+        use_container_width=True,
         disabled=["Title", "Price", "Unsold days", "Watchers", "Market", "Why", "key"],
         column_config={
             "Convert": st.column_config.CheckboxColumn(width="small"),
