@@ -103,14 +103,40 @@ def test_inventory_path():
     check("price sent", body["pricingSummary"]["price"]["value"] == "25.00")
     item = item_put(puts)
     check("package switched to box size", item and item["packageWeightAndSize"] == BOXED, item)
-    check("item sent before offer", "/inventory_item/" in puts[0][0], [u for u, _ in puts])
+    check("box size sent only after the boxed policy is on",
+          "/offer/" in puts[0][0] and "/inventory_item/" in puts[1][0], [u for u, _ in puts])
     check("read-only sku not sent on item", item and "sku" not in item)
 
-    puts = stub_inventory(offer_on("BOX", 30), item_with(BOXED))
+    puts = stub_inventory(offer_on("BOX", 30), item_with(dict(BOXED, shippingIrregular=False)))
     listings.update_offer_price("o1", 15.0)
     check("$30 -> $15 moves to envelope",
           offer_put(puts)["listingPolicies"]["fulfillmentPolicyId"] == "ENV")
-    check("package switched to envelope size", item_put(puts)["packageWeightAndSize"] == ENVELOPE)
+    package = item_put(puts)["packageWeightAndSize"]
+    check("package switched to envelope size",
+          {k: v for k, v in package.items() if k != "shippingIrregular"} == ENVELOPE, package)
+    check("eBay's own package fields kept", package.get("shippingIrregular") is False, package)
+    check("envelope size sent before the envelope policy",
+          "/inventory_item/" in puts[0][0] and "/offer/" in puts[1][0], [u for u, _ in puts])
+
+    puts = stub_inventory(offer_on("ENV", 18), item_with(
+        {"weight": {"value": 8.0, "unit": "OUNCE"}, "shippingIrregular": False,
+         "dimensions": {"width": 4.0, "length": 6.0, "height": 1.0, "unit": "INCH"}}))
+    listings.update_offer_price("o1", 25.0)
+    check("already box size as eBay returns it (8.0, extra fields): item not rewritten",
+          item_put(puts) is None, item_put(puts))
+
+    def refusing(method, url, **kwargs):
+        if method == "PUT" and "/inventory_item/" in url:
+            raise RuntimeError("25007 Package weight is over the weight limit for service 3 oz")
+        return base(method, url, **kwargs)
+
+    puts = stub_inventory(offer_on("ENV", 18), item_with(ENVELOPE))
+    base = listings.ebay_request
+    listings.ebay_request = refusing
+    result = listings.update_offer_price("o1", 25.0)
+    check("eBay refusing the box size still reprices onto boxed",
+          offer_put(puts)["listingPolicies"]["fulfillmentPolicyId"] == "BOX")
+    check("and reports it", "25007" in result.get("package_warning", ""), result)
 
     puts = stub_inventory(offer_on("ENV", 10), item_with(ENVELOPE))
     listings.update_offer_price("o1", 14.0)

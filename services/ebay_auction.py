@@ -13,7 +13,7 @@ from typing import Any, Dict
 
 from config import settings
 from services.ebay_auth import ebay_request
-from services.ebay_offers import get_fulfillment_policy_id
+from services.ebay_offers import get_fulfillment_policy_id, ships_boxed
 
 OFFER_URL = "https://api.ebay.com/sell/inventory/v1/offer"
 
@@ -224,11 +224,15 @@ def convert_to_auction(offer_id: str, start_price: float,
         market = 0.0
 
     # The auction's shipping policy follows the card's value (see create_auction_offer),
-    # and calculated shipping quotes from the package, so the package has to match.
-    # Done before anything is ended: if it fails, the fixed-price listing is still live.
+    # and the package size goes with it. An envelope size fits every shipping service,
+    # so it goes on first, while a failure still leaves the fixed-price listing live. A
+    # box size is refused while the fixed-price listing or its offer is on envelope
+    # shipping, so it goes on after the auction is up (see the end of this function).
     from services.ebay_inventory import set_package_size
-    if set_package_size(sku, max(float(start_price), market), "AUCTION", request=ebay_request):
-        steps.append("set the package size to match the shipping policy")
+    value = max(float(start_price), market)
+    boxed = ships_boxed(value, "AUCTION")
+    if not boxed and set_package_size(sku, value, "AUCTION", request=ebay_request):
+        steps.append("set the envelope package size")
 
     withdraw_offer(offer_id)
     steps.append("ended the fixed-price listing")
@@ -253,7 +257,20 @@ def convert_to_auction(offer_id: str, start_price: float,
     listing_id = published.get("listingId", "")
     steps.append("published auction listing " + str(listing_id))
 
+    warning = ""
+    if boxed:
+        try:
+            if set_package_size(sku, value, "AUCTION", request=ebay_request):
+                steps.append("set the box package size")
+        except Exception as exc:
+            # The auction is live on the boxed policy either way; only the package on
+            # file (used for labels and calculated rates) is left as it was.
+            warning = ("auction is live on boxed shipping, but eBay would not take the "
+                       "box package size, so it was left as it was: {}".format(exc))
+            steps.append("box package size not set")
+
     return {
+        "warning": warning,
         "sku": sku,
         "original_offer_id": offer_id,
         "auction_offer_id": auction_offer_id,

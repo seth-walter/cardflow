@@ -515,6 +515,8 @@ else:
                     name, result["listing_id"] or "(scheduled)", opener,
                     ", goes live {}".format(start_at.astimezone().strftime("%a %m/%d %I:%M %p"))
                     if start_at else "")))
+                if result.get("warning"):
+                    results.append(("warning", "{}: {}".format(name, result["warning"])))
             except Exception as exc:
                 results.append(("error", "{}: {} - if the fixed-price listing ended, "
                                 "republish it from Seller Hub.".format(name, exc)))

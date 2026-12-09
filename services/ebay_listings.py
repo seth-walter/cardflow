@@ -231,14 +231,20 @@ def update_offer_price(offer_id: str, new_price: float,
             terms["autoDeclinePrice"]["value"] = "{:.2f}".format(new_floor)
 
     # Crossing the $20 line moves the listing between the envelope and boxed policies,
-    # and its package size with it, the same way a new listing would be set up.
+    # and its package size with it, the same way a new listing would be set up. The
+    # envelope size fits any service, so it goes on before the move to envelope; the
+    # box size is refused while the listing is still on envelope shipping, so it goes
+    # on after the move to boxed, as a best effort (see set_package_size).
+    from services.ebay_inventory import set_package_size
     policies = offer.get("listingPolicies") or {}
     listing_format = offer.get("format") or "FIXED_PRICE"
+    sku = offer.get("sku", "")
     new_policy = shipping_policy_for(policies.get("fulfillmentPolicyId"), new_price,
                                      listing_format)
+    to_boxed = new_policy == settings.EBAY_FULFILLMENT_POLICY_ID_OVER_20
     if new_policy:
-        from services.ebay_inventory import set_package_size
-        set_package_size(offer.get("sku", ""), new_price, listing_format, request=ebay_request)
+        if not to_boxed:
+            set_package_size(sku, new_price, listing_format, request=ebay_request)
         policies["fulfillmentPolicyId"] = new_policy
 
     # Only genuinely read-only fields are stripped. sku/marketplaceId/format are kept
@@ -251,4 +257,13 @@ def update_offer_price(offer_id: str, new_price: float,
         headers={"Content-Type": "application/json", "Content-Language": "en-US"},
         json=offer, timeout=30,
     )
-    return _json(response)
+    result = _json(response)
+
+    if new_policy and to_boxed:
+        try:
+            set_package_size(sku, new_price, listing_format, request=ebay_request)
+        except Exception as exc:
+            # The price and boxed policy are already live; only the package on file
+            # is left as it was.
+            result = dict(result or {}, package_warning=str(exc))
+    return result

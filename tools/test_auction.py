@@ -96,11 +96,14 @@ def main():
     from services.ebay_inventory import get_package_details
     boxed, envelope = get_package_details(999, "AUCTION"), get_package_details(1, "AUCTION")
 
-    def stub_with_item(package, offer_price="41.99", item_fails=False):
+    def stub_with_item(package, offer_price="41.99", item_fails=False, put_fails=False):
         log = []
 
         def fake(method, url, **kwargs):
             log.append((method, url, kwargs.get("json")))
+            if put_fails and method == "PUT" and "/inventory_item/" in url:
+                raise RuntimeError("400 Client Error: 25007 Package weight is over the "
+                                   "weight limit for service 3 oz")
 
             class R:
                 text = "{}"
@@ -129,35 +132,51 @@ def main():
     def step_index(log, test):
         return next(i for i, entry in enumerate(log) if test(entry))
 
+    def is_item_put(entry):
+        return entry[0] == "PUT" and "/inventory_item/" in entry[1]
+
     log = stub_with_item(envelope)
     result = auction.convert_to_auction("o1", 9.99)
     puts = item_puts(log)
     check("$41.99 card opening at $9.99 gets the box size",
           len(puts) == 1 and puts[0]["packageWeightAndSize"] == boxed, puts)
     check("read-only sku not sent on the item", puts and "sku" not in puts[0])
-    check("package set before the fixed-price listing ends",
-          step_index(log, lambda e: e[0] == "PUT" and "/inventory_item/" in e[1])
-          < step_index(log, lambda e: e[1].endswith("/withdraw")),
+    check("box size set only after the auction is published",
+          step_index(log, is_item_put) > step_index(log, lambda e: e[1].endswith("/publish")),
           [(m, u.rsplit("/", 2)[-2:]) for m, u, _ in log])
-    check("reported in the steps", any("package size" in s for s in result["steps"]),
+    check("reported in the steps", any("box package size" in s for s in result["steps"]),
           result["steps"])
+    check("no warning when it worked", result["warning"] == "", result["warning"])
 
-    log = stub_with_item(boxed)
+    log = stub_with_item(dict(boxed, shippingIrregular=False,
+                              weight={"value": 8.0, "unit": "OUNCE"},
+                              dimensions={"width": 4.0, "length": 6.0, "height": 1.0, "unit": "INCH"}))
     auction.convert_to_auction("o1", 9.99)
-    check("already boxed: item not rewritten", not item_puts(log))
+    check("already boxed as eBay returns it (8.0 oz, extra fields): item not rewritten",
+          not item_puts(log), item_puts(log))
+
+    log = stub_with_item(envelope, put_fails=True)
+    result = auction.convert_to_auction("o1", 9.99)
+    check("eBay refusing the box size does not fail the conversion",
+          result["listing_id"] == "L9", result)
+    check("and says so", "box package size" in result["warning"], result["warning"])
 
     log = stub_with_item(boxed, offer_price="8.99")
     auction.convert_to_auction("o1", 4.99)
     puts = item_puts(log)
     check("$8.99 card goes back to envelope size",
           len(puts) == 1 and puts[0]["packageWeightAndSize"] == envelope, puts)
+    check("envelope size set before the fixed-price listing ends",
+          step_index(log, is_item_put) < step_index(log, lambda e: e[1].endswith("/withdraw")),
+          [(m, u.rsplit("/", 2)[-2:]) for m, u, _ in log])
+    check("eBay's extra package fields are kept", "dimensions" in puts[0]["packageWeightAndSize"])
 
-    log = stub_with_item(envelope, item_fails=True)
+    log = stub_with_item(boxed, offer_price="8.99", item_fails=True)
     try:
-        auction.convert_to_auction("o1", 9.99)
-        check("unreadable item stops the conversion", False, "no exception")
+        auction.convert_to_auction("o1", 4.99)
+        check("unreadable item stops an envelope conversion", False, "no exception")
     except RuntimeError:
-        check("unreadable item stops the conversion", True)
+        check("unreadable item stops an envelope conversion", True)
     check("and the fixed-price listing is left live",
           not any(u.endswith("/withdraw") for _, u, _ in log), [u for _, u, _ in log])
 

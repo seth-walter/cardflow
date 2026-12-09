@@ -294,10 +294,13 @@ for row in visible:
                                                             duration=duration)
                             state["promote_converted"].add(key)
                             state["promote_ads"].pop(listing_id, None)
-                            note(row, "success", "Now an auction: listing {} opening at ${:,.2f}, "
-                                 "{} days. The old offer is kept in case you want it back."
+                            note(row, "warning" if result.get("warning") else "success",
+                                 "Now an auction: listing {} opening at ${:,.2f}, "
+                                 "{} days. The old offer is kept in case you want it back.{}"
                                  .format(result["listing_id"], result["start_price"],
-                                         result["duration"].replace("DAYS_", "")))
+                                         result["duration"].replace("DAYS_", ""),
+                                         " Note: " + result["warning"]
+                                         if result.get("warning") else ""))
                         except Exception as exc:
                             note(row, "error", "{} If the Buy It Now listing was ended but the "
                                  "auction did not go up, the card is not listed: republish it "

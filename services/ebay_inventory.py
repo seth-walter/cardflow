@@ -252,12 +252,29 @@ def get_package_details(price_value: Optional[float],
 INVENTORY_ITEM_URL = "https://api.ebay.com/sell/inventory/v1/inventory_item"
 
 
+def same_package(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    """Same size and weight, read the way eBay returns it (8.0 vs 8, extra fields)."""
+    try:
+        return (float(a["weight"]["value"]) == float(b["weight"]["value"])
+                and a["weight"]["unit"] == b["weight"]["unit"]
+                and a["dimensions"]["unit"] == b["dimensions"]["unit"]
+                and all(float(a["dimensions"][k]) == float(b["dimensions"][k])
+                        for k in ("length", "width", "height")))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def set_package_size(sku: str, price_value: float, listing_format: str = "FIXED_PRICE",
                      request=None) -> bool:
     """Give a live inventory item the envelope or box size that goes with its price.
 
     Calculated shipping quotes from the package, so switching the shipping policy
     without this still charges envelope postage on a boxed card (or the reverse).
+
+    Order matters: eBay checks the new size against every listing and offer on the
+    SKU, and an envelope service refuses anything over 3 oz. So the envelope size goes
+    on BEFORE a move to envelope shipping (it fits any service), and the box size only
+    AFTER a move to boxed shipping, and only as a best effort.
     `request` is the caller's ebay_request, so a test that stubs the caller's module
     stubs this too. Returns True if the item was changed.
     """
@@ -270,9 +287,11 @@ def set_package_size(sku: str, price_value: float, listing_format: str = "FIXED_
         raise RuntimeError("inventory item {} could not be read".format(sku))
 
     package = get_package_details(price_value, listing_format)
-    if item.get("packageWeightAndSize") == package:
+    current = item.get("packageWeightAndSize") or {}
+    if same_package(current, package):
         return False
-    item["packageWeightAndSize"] = package
+    # eBay adds fields of its own (shippingIrregular); keep them.
+    item["packageWeightAndSize"] = dict(current, **package)
     body = {k: v for k, v in item.items() if k not in ("sku", "groupIds", "inventoryItemGroupKeys")}
     request("PUT", "{}/{}".format(INVENTORY_ITEM_URL, sku),
             headers={"Content-Type": "application/json", "Content-Language": "en-US"},
