@@ -279,13 +279,17 @@ def relist(row: Dict[str, Any], plan: Dict[str, Any]) -> Dict[str, Any]:
         item.setdefault("product", {})["title"] = plan["title"][:80]
         item_changed = True
         steps.append("new title")
-    if plan["boxed"]:
-        # Calculated shipping quotes the parcel, so a boxed policy needs the box size.
-        from services.ebay_inventory import get_package_details
-        boxed_package = get_package_details(999, "AUCTION")
-        if item.get("packageWeightAndSize") != boxed_package:
-            item["packageWeightAndSize"] = boxed_package
-            item_changed = True
+    # Calculated shipping quotes the parcel, so a boxed policy needs the box size, and
+    # eBay Standard Envelope needs the envelope's LETTER package type.
+    from services.ebay_inventory import get_package_details, same_package
+    package = get_package_details(999 if plan["boxed"] else 0, "AUCTION")
+    current = item.get("packageWeightAndSize") or {}
+    ours = plan["policy"] in (settings.EBAY_FULFILLMENT_POLICY_ID_UNDER_20,
+                              settings.EBAY_FULFILLMENT_POLICY_ID_OVER_20)
+    if ours and not same_package(current, package):
+        base = {k: v for k, v in current.items() if k != "packageType"}
+        item["packageWeightAndSize"] = dict(base, **package)
+        item_changed = True
     if item_changed:
         _put_item(sku, item)
 

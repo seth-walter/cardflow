@@ -234,8 +234,11 @@ def get_package_details(price_value: Optional[float],
             },
         }
     else:
-        # PWE (plain white envelope)
+        # PWE (plain white envelope). eBay Standard Envelope wants the LETTER package
+        # type: without it eBay refuses any update to the live listing (25002 "Please
+        # provide a valid Shipping Package type").
         return {
+            "packageType": "LETTER",
             "dimensions": {
                 "length": 6,
                 "width": 4,
@@ -255,7 +258,8 @@ INVENTORY_ITEM_URL = "https://api.ebay.com/sell/inventory/v1/inventory_item"
 def same_package(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
     """Same size and weight, read the way eBay returns it (8.0 vs 8, extra fields)."""
     try:
-        return (float(a["weight"]["value"]) == float(b["weight"]["value"])
+        return (a.get("packageType") == b.get("packageType")
+                and float(a["weight"]["value"]) == float(b["weight"]["value"])
                 and a["weight"]["unit"] == b["weight"]["unit"]
                 and a["dimensions"]["unit"] == b["dimensions"]["unit"]
                 and all(float(a["dimensions"][k]) == float(b["dimensions"][k])
@@ -280,12 +284,12 @@ def set_package_size(sku: str, price_value: float, listing_format: str = "FIXED_
     """
     current = read_package(sku, request)
     package = get_package_details(price_value, listing_format)
-    bridged = current.get("packageType") in BRIDGE_PACKAGE_TYPES
-    if same_package(current, package) and not bridged:
+    if same_package(current, package):
         return False
-    # eBay adds fields of its own (shippingIrregular); keep them. A bridge package type
-    # (see switch_shipping) is dropped, so the item ends up like a freshly listed one.
-    base = {k: v for k, v in current.items() if not (k == "packageType" and bridged)}
+    # eBay adds fields of its own (shippingIrregular); keep them. The package type is
+    # always the one for the new size (LETTER for an envelope, none for a box), so a
+    # bridge type (see switch_shipping) does not stay behind.
+    base = {k: v for k, v in current.items() if k != "packageType"}
     put_package(sku, dict(base, **package), request)
     return True
 
@@ -367,7 +371,7 @@ def switch_shipping(sku: str, put_offer, price_value: float, listing_format: str
         for bridge in BRIDGE_PACKAGE_TYPES:
             tried.append(bridge)
             try:
-                put_package(sku, dict(extras, packageType=bridge, **envelope), request)
+                put_package(sku, dict(extras, **dict(envelope, packageType=bridge)), request)
                 result = put_offer()
                 break
             except Exception as bridge_exc:

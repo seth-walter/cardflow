@@ -281,6 +281,30 @@ def test_live_switch():
     check("back to envelope clears a leftover bridge type",
           state["item"]["packageWeightAndSize"] == ENVELOPE, state["item"])
 
+    print("\nEnvelope listing with no package type (eBay refuses any update without LETTER)")
+    old_envelope = {k: v for k, v in ENVELOPE.items() if k != "packageType"}
+    check("envelope package is LETTER", ENVELOPE.get("packageType") == "LETTER", ENVELOPE)
+    letter = lambda pkg: pkg.get("packageType") == "LETTER"
+    state = live_ebay(offer_on("ENV", 16.99), dict(old_envelope, shippingIrregular=False), letter)
+    listings.update_offer_price("o1", 14.99)
+    log = [(m, u) for m, u, _ in state["log"] if m == "PUT"]
+    check("$16.99 -> $14.99 on envelope goes through",
+          len(log) == 2 and "/inventory_item/" in log[0][1] and "/offer/" in log[1][1], log)
+    check("item gets LETTER, eBay's fields kept",
+          state["item"]["packageWeightAndSize"] == dict(ENVELOPE, shippingIrregular=False),
+          state["item"])
+
+    state = live_ebay(offer_on("ENV", 16.99), ENVELOPE, letter)
+    listings.update_offer_price("o1", 14.99)
+    check("already LETTER: only the offer is sent",
+          [u for m, u, _ in state["log"] if m == "PUT"] == [listings.OFFER_URL + "/o1"],
+          state["log"])
+
+    state = live_ebay(offer_on("BOX", 30), BOXED, lambda pkg: True)
+    listings.update_offer_price("o1", 25.0)
+    check("boxed card staying boxed: item untouched",
+          not any("/inventory_item/" in u for m, u, _ in state["log"] if m == "PUT"), state["log"])
+
     def boom(method, url, **kwargs):
         raise RuntimeError("500 Server Error")
     listings.ebay_request = boom

@@ -254,6 +254,11 @@ def update_offer_price(offer_id: str, new_price: float,
         ))
 
     if not new_policy:
+        if policies.get("fulfillmentPolicyId") == settings.EBAY_FULFILLMENT_POLICY_ID_UNDER_20:
+            # Envelope listings made before the LETTER package type was set are refused
+            # any update until they have it (no-op when the package is already right).
+            from services.ebay_inventory import set_package_size
+            set_package_size(offer.get("sku", ""), new_price, listing_format, request=ebay_request)
         return put_offer()
     return switch_shipping(offer.get("sku", ""), put_offer, new_price, listing_format,
                            to_boxed=new_policy == settings.EBAY_FULFILLMENT_POLICY_ID_OVER_20,
