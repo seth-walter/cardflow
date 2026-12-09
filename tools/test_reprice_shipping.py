@@ -210,9 +210,90 @@ def test_trading_path():
               and "{:.2f}".format(price) in body, body)
 
 
+def live_ebay(offer, package, accepts):
+    """A stateful fake: the item keeps what was PUT, and the offer PUT is refused with
+    eBay's 25002 unless accepts(item package) says the package fits the new service."""
+    state = {"item": item_with(copy.deepcopy(package)), "log": []}
+
+    def fake_request(method, url, **kwargs):
+        body = kwargs.get("json")
+        state["log"].append((method, url, copy.deepcopy(body)))
+        if method == "PUT" and "/inventory_item/" in url:
+            state["item"] = dict(body, sku="card-1")
+        elif method == "PUT" and not accepts(state["item"]["packageWeightAndSize"]):
+            raise RuntimeError("400 Client Error: Bad Request - 25002: Please provide a "
+                               "valid Shipping Package type.")
+
+        class R:
+            text = "{}"
+
+            def json(self):
+                if method == "GET":
+                    return copy.deepcopy(state["item"] if "/inventory_item/" in url else offer)
+                return {"warnings": []}
+        return R()
+
+    listings.ebay_request = fake_request
+    return state
+
+
+def test_live_switch():
+    print("\nLive listing refuses the parcel service on envelope dimensions (eBay 25002)")
+    thick = lambda pkg: pkg.get("packageType") == "PACKAGE_THICK_ENVELOPE"
+    state = live_ebay(offer_on("ENV", 16.99), ENVELOPE, thick)
+    result = listings.update_offer_price("o1", 21.99)
+    final = state["item"]["packageWeightAndSize"]
+    offer_puts = [b for m, u, b in state["log"] if m == "PUT" and "/offer/" in u]
+    check("retried with PACKAGE_THICK_ENVELOPE and went through",
+          len(offer_puts) == 2 and offer_puts[-1]["listingPolicies"]["fulfillmentPolicyId"] == "BOX",
+          state["log"])
+    check("item ends on the box size, bridge type removed", final == BOXED, final)
+    check("no warning", "package_warning" not in result, result)
+
+    large = lambda pkg: pkg.get("packageType") == "LARGE_ENVELOPE"
+    state = live_ebay(offer_on("ENV", 16.99), ENVELOPE, large)
+    listings.update_offer_price("o1", 21.99)
+    types = [b["packageWeightAndSize"].get("packageType") for m, u, b in state["log"]
+             if m == "PUT" and "/inventory_item/" in u]
+    check("falls back to LARGE_ENVELOPE", types[:2] == ["PACKAGE_THICK_ENVELOPE", "LARGE_ENVELOPE"],
+          types)
+
+    original = dict(ENVELOPE, shippingIrregular=False)
+    state = live_ebay(offer_on("ENV", 16.99), original, lambda pkg: False)
+    try:
+        listings.update_offer_price("o1", 21.99)
+        check("nothing works: error raised", False, "no error")
+    except RuntimeError as exc:
+        check("nothing works: error raised and explained",
+              "Seller Hub" in str(exc) and "PACKAGE_THICK_ENVELOPE" in str(exc), str(exc))
+    check("and the original package is put back",
+          state["item"]["packageWeightAndSize"] == original, state["item"])
+
+    state = live_ebay(offer_on("ENV", 16.99), ENVELOPE, lambda pkg: True)
+    listings.update_offer_price("o1", 21.99)
+    item_puts = [b for m, u, b in state["log"] if m == "PUT" and "/inventory_item/" in u]
+    check("when eBay takes it first time, no bridge is set",
+          all("packageType" not in b["packageWeightAndSize"] for b in item_puts), item_puts)
+
+    state = live_ebay(offer_on("BOX", 30), dict(BOXED, packageType="PACKAGE_THICK_ENVELOPE"),
+                      lambda pkg: True)
+    listings.update_offer_price("o1", 15.0)
+    check("back to envelope clears a leftover bridge type",
+          state["item"]["packageWeightAndSize"] == ENVELOPE, state["item"])
+
+    def boom(method, url, **kwargs):
+        raise RuntimeError("500 Server Error")
+    listings.ebay_request = boom
+    try:
+        listings.update_offer_price("o1", 21.99)
+    except RuntimeError as exc:
+        check("other errors pass straight through", "500" in str(exc), str(exc))
+
+
 def main():
     test_rule()
     test_inventory_path()
+    test_live_switch()
     test_trading_path()
     print("\n{} failure(s)".format(len(failures)))
     for label in failures:

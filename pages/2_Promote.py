@@ -302,9 +302,8 @@ for row in visible:
                                          " Note: " + result["warning"]
                                          if result.get("warning") else ""))
                         except Exception as exc:
-                            note(row, "error", "{} If the Buy It Now listing was ended but the "
-                                 "auction did not go up, the card is not listed: republish it "
-                                 "from Seller Hub.".format(exc))
+                            # The message says whether the Buy It Now listing was put back up.
+                            note(row, "error", str(exc))
                         st.rerun()
 
 st.divider()

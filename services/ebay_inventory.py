@@ -278,6 +278,24 @@ def set_package_size(sku: str, price_value: float, listing_format: str = "FIXED_
     `request` is the caller's ebay_request, so a test that stubs the caller's module
     stubs this too. Returns True if the item was changed.
     """
+    current = read_package(sku, request)
+    package = get_package_details(price_value, listing_format)
+    bridged = current.get("packageType") in BRIDGE_PACKAGE_TYPES
+    if same_package(current, package) and not bridged:
+        return False
+    # eBay adds fields of its own (shippingIrregular); keep them. A bridge package type
+    # (see switch_shipping) is dropped, so the item ends up like a freshly listed one.
+    base = {k: v for k, v in current.items() if not (k == "packageType" and bridged)}
+    put_package(sku, dict(base, **package), request)
+    return True
+
+
+# Package types that eBay accepts on both envelope and parcel shipping, used to carry
+# a live listing across the $20 line. Tried in this order.
+BRIDGE_PACKAGE_TYPES = ("PACKAGE_THICK_ENVELOPE", "LARGE_ENVELOPE")
+
+
+def read_package(sku: str, request=None) -> Dict[str, Any]:
     request = request or ebay_request
     if not sku:
         raise RuntimeError("no SKU, so the package size cannot be updated")
@@ -285,18 +303,95 @@ def set_package_size(sku: str, price_value: float, listing_format: str = "FIXED_
     item = response.json() if response is not None and response.text else {}
     if not item:
         raise RuntimeError("inventory item {} could not be read".format(sku))
+    return item.get("packageWeightAndSize") or {}
 
-    package = get_package_details(price_value, listing_format)
-    current = item.get("packageWeightAndSize") or {}
-    if same_package(current, package):
-        return False
-    # eBay adds fields of its own (shippingIrregular); keep them.
-    item["packageWeightAndSize"] = dict(current, **package)
+
+def put_package(sku: str, package: Dict[str, Any], request=None) -> None:
+    """Replace the item's package, keeping everything else on it as eBay has it."""
+    request = request or ebay_request
+    response = request("GET", "{}/{}".format(INVENTORY_ITEM_URL, sku), timeout=30)
+    item = response.json() if response is not None and response.text else {}
+    if not item:
+        raise RuntimeError("inventory item {} could not be read".format(sku))
+    item["packageWeightAndSize"] = package
     body = {k: v for k, v in item.items() if k not in ("sku", "groupIds", "inventoryItemGroupKeys")}
     request("PUT", "{}/{}".format(INVENTORY_ITEM_URL, sku),
             headers={"Content-Type": "application/json", "Content-Language": "en-US"},
             json=body, timeout=30)
-    return True
+
+
+def is_package_refusal(exc: Exception) -> bool:
+    """eBay turning down a shipping change because of the package on file."""
+    text = str(exc)
+    return any(code in text for code in ("25002", "25007")) and "ackage" in text
+
+
+def switch_shipping(sku: str, put_offer, price_value: float, listing_format: str,
+                    to_boxed: bool, request=None) -> Dict[str, Any]:
+    """Move a LIVE listing between envelope and boxed shipping. Returns put_offer's result.
+
+    eBay checks the offer's shipping against the item's package and the package against
+    the live listing's shipping, so the two can block each other: envelope shipping
+    refuses a box (over 3 oz), and a parcel service refuses envelope dimensions ("valid
+    Shipping Package type"). The order that avoids that:
+
+    1. To envelope, the envelope size goes on first (3 oz fits any service). Then the
+       offer is sent with its new policy.
+    2. If eBay refuses because of the package, a package type both services accept is
+       set on the item (BRIDGE_PACKAGE_TYPES) and the offer is sent again.
+    3. The final size goes on once the offer is through. For boxed this is a best
+       effort; a refusal comes back as result["package_warning"].
+
+    If no bridge works, the item's original package is put back and the error says so.
+    `put_offer` sends the offer and raises on failure.
+    """
+    request = request or ebay_request
+    original = read_package(sku, request)
+    if not to_boxed:
+        try:
+            set_package_size(sku, price_value, listing_format, request)
+        except Exception as exc:
+            if not is_package_refusal(exc):
+                raise   # the bridge below handles a package refusal
+
+    try:
+        result = put_offer()
+    except Exception as exc:
+        if not is_package_refusal(exc):
+            raise
+        # The envelope size is the only size both services take (3 oz, thin); the
+        # package type tells the parcel service it is a mailable envelope.
+        envelope = get_package_details(0, "FIXED_PRICE")
+        extras = {k: v for k, v in original.items() if k not in ("packageType",) and k not in envelope}
+        result, tried, last = None, [], exc
+        for bridge in BRIDGE_PACKAGE_TYPES:
+            tried.append(bridge)
+            try:
+                put_package(sku, dict(extras, packageType=bridge, **envelope), request)
+                result = put_offer()
+                break
+            except Exception as bridge_exc:
+                last = bridge_exc
+        if result is None:
+            try:
+                put_package(sku, original, request)
+                restored = "Nothing changed on the listing"
+            except Exception:
+                restored = "Its package type may have been left as {}".format(tried[-1])
+            raise RuntimeError(
+                "eBay would not move this listing to {} shipping, even with package type "
+                "{}: {}. {}; change its shipping policy in Seller Hub, then reprice it "
+                "here.".format("boxed" if to_boxed else "envelope", " or ".join(tried),
+                               last, restored))
+
+    result = dict(result or {})
+    try:
+        set_package_size(sku, price_value, listing_format, request)
+    except Exception as exc:
+        if not to_boxed:
+            raise
+        result["package_warning"] = str(exc)
+    return result
 
 
 def build_inventory_payload(

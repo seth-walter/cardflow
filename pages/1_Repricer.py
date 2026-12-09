@@ -518,8 +518,8 @@ else:
                 if result.get("warning"):
                     results.append(("warning", "{}: {}".format(name, result["warning"])))
             except Exception as exc:
-                results.append(("error", "{}: {} - if the fixed-price listing ended, "
-                                "republish it from Seller Hub.".format(name, exc)))
+                # The message says whether the fixed-price listing was put back up.
+                results.append(("error", "{}: {}".format(name, exc)))
             bar.progress(done / len(chosen), text="Converted {} of {}".format(done, len(chosen)))
         bar.empty()
         state["convert_results"] = results
@@ -579,8 +579,10 @@ else:
                     revise_listing_price(row["listing_id"], new_price)
             except Exception as exc:
                 # eBay 500s intermittently on offer reads. The same listing can usually
-                # still be revised through Trading, so try that before giving up.
-                if offer_id and row.get("listing_id"):
+                # still be revised through Trading, so try that before giving up. Not
+                # after a 4xx: that is eBay refusing the change itself, and Trading
+                # refuses listings made through the Inventory API anyway.
+                if offer_id and row.get("listing_id") and "Client Error" not in str(exc):
                     try:
                         revise_listing_price(row["listing_id"], new_price)
                         notices.post("apply", "caption",

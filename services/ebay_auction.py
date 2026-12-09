@@ -192,6 +192,31 @@ def publish_offer(offer_id: str) -> Dict[str, Any]:
     return response.json() if response.text else {}
 
 
+def _restore_fixed_price(offer_id: str, auction_offer_id, original_deleted: bool,
+                         exc: Exception) -> str:
+    """After a failed auction: put the fixed-price listing back up. Returns the message.
+
+    The half-made auction offer is deleted first, so it cannot block a retry.
+    """
+    if auction_offer_id:
+        try:
+            delete_offer(auction_offer_id)
+        except Exception:
+            pass
+    if original_deleted:
+        return ("The fixed-price listing was ended and its offer deleted, but {}. The card "
+                "is not listed right now: relist it from Seller Hub.".format(exc))
+    try:
+        relisted = publish_offer(offer_id).get("listingId", "")
+    except Exception:
+        relisted = ""
+    if relisted:
+        return ("The auction could not be put up ({}), so the fixed-price listing was put "
+                "back up as listing {}.".format(exc, relisted))
+    return ("The fixed-price listing was ended but {}. The card is not listed right now; "
+            "republish it from Seller Hub.".format(exc))
+
+
 def convert_to_auction(offer_id: str, start_price: float,
                        duration: str = DEFAULT_DURATION,
                        delete_original: bool = False,
@@ -228,11 +253,28 @@ def convert_to_auction(offer_id: str, start_price: float,
     # so it goes on first, while a failure still leaves the fixed-price listing live. A
     # box size is refused while the fixed-price listing or its offer is on envelope
     # shipping, so it goes on after the auction is up (see the end of this function).
-    from services.ebay_inventory import set_package_size
+    from services.ebay_inventory import (BRIDGE_PACKAGE_TYPES, get_package_details,
+                                         put_package, read_package, same_package,
+                                         set_package_size)
     value = max(float(start_price), market)
     boxed = ships_boxed(value, "AUCTION")
     if not boxed and set_package_size(sku, value, "AUCTION", request=ebay_request):
         steps.append("set the envelope package size")
+    if boxed:
+        # A parcel service refuses envelope dimensions ("valid Shipping Package type").
+        # Mark the envelope as a mailable package while the fixed-price listing is still
+        # up. Not required to go on: if eBay refuses, the auction may publish anyway,
+        # and a failed publish puts the fixed-price listing back (below).
+        current = read_package(sku, ebay_request)
+        if (not same_package(current, get_package_details(value, "AUCTION"))
+                and current.get("packageType") not in BRIDGE_PACKAGE_TYPES):
+            for bridge in BRIDGE_PACKAGE_TYPES:
+                try:
+                    put_package(sku, dict(current, packageType=bridge), ebay_request)
+                    steps.append("marked the envelope as package type " + bridge)
+                    break
+                except Exception:
+                    continue
 
     withdraw_offer(offer_id)
     steps.append("ended the fixed-price listing")
@@ -241,21 +283,20 @@ def convert_to_auction(offer_id: str, start_price: float,
         delete_offer(offer_id)
         steps.append("deleted the original offer")
 
-    created = create_auction_offer(sku, category_id, start_price, duration, description,
-                                   market_price=market, start_at=start_at)
-    auction_offer_id = created.get("offerId")
+    auction_offer_id = None
+    try:
+        created = create_auction_offer(sku, category_id, start_price, duration, description,
+                                       market_price=market, start_at=start_at)
+        auction_offer_id = created.get("offerId")
+        if not auction_offer_id:
+            raise RuntimeError("the auction offer was not created. eBay said: {}".format(created))
+        steps.append("created auction offer " + str(auction_offer_id))
 
-    if not auction_offer_id:
-        raise RuntimeError(
-            "The fixed-price listing was ended but the auction offer was not created. "
-            "The card is not listed right now. eBay said: {}".format(created)
-        )
-
-    steps.append("created auction offer " + str(auction_offer_id))
-
-    published = publish_offer(auction_offer_id)
-    listing_id = published.get("listingId", "")
-    steps.append("published auction listing " + str(listing_id))
+        published = publish_offer(auction_offer_id)
+        listing_id = published.get("listingId", "")
+        steps.append("published auction listing " + str(listing_id))
+    except Exception as exc:
+        raise RuntimeError(_restore_fixed_price(offer_id, auction_offer_id, delete_original, exc))
 
     warning = ""
     if boxed:

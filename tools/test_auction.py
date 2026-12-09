@@ -138,11 +138,16 @@ def main():
     log = stub_with_item(envelope)
     result = auction.convert_to_auction("o1", 9.99)
     puts = item_puts(log)
-    check("$41.99 card opening at $9.99 gets the box size",
-          len(puts) == 1 and puts[0]["packageWeightAndSize"] == boxed, puts)
+    check("$41.99 card opening at $9.99 ends on the box size, bridge type dropped",
+          len(puts) == 2 and puts[-1]["packageWeightAndSize"] == boxed, puts)
+    check("envelope marked PACKAGE_THICK_ENVELOPE before the listing ends",
+          puts and puts[0]["packageWeightAndSize"].get("packageType") == "PACKAGE_THICK_ENVELOPE"
+          and step_index(log, is_item_put) < step_index(log, lambda e: e[1].endswith("/withdraw")),
+          puts)
     check("read-only sku not sent on the item", puts and "sku" not in puts[0])
+    last_put = max(i for i, e in enumerate(log) if is_item_put(e))
     check("box size set only after the auction is published",
-          step_index(log, is_item_put) > step_index(log, lambda e: e[1].endswith("/publish")),
+          last_put > step_index(log, lambda e: e[1].endswith("/publish")),
           [(m, u.rsplit("/", 2)[-2:]) for m, u, _ in log])
     check("reported in the steps", any("box package size" in s for s in result["steps"]),
           result["steps"])
@@ -179,6 +184,33 @@ def main():
         check("unreadable item stops an envelope conversion", True)
     check("and the fixed-price listing is left live",
           not any(u.endswith("/withdraw") for _, u, _ in log), [u for _, u, _ in log])
+
+    log = stub_with_item(envelope)
+    inner = auction.ebay_request
+
+    def publish_refused(method, url, **kwargs):
+        if url.endswith("auction-9/publish"):
+            log.append((method, url, None))
+            raise RuntimeError("400 Client Error: 25002 Please provide a valid Shipping Package type")
+        if url.endswith("o1/publish"):
+            log.append((method, url, None))
+
+            class R:
+                text = "{}"
+                def json(self):
+                    return {"listingId": "L-back"}
+            return R()
+        return inner(method, url, **kwargs)
+    auction.ebay_request = publish_refused
+    try:
+        auction.convert_to_auction("o1", 9.99)
+        check("failed auction publish raises", False, "no error")
+    except RuntimeError as exc:
+        check("failed auction publish puts the fixed-price listing back up",
+              "L-back" in str(exc) and any(u.endswith("o1/publish") for _, u, _ in log), str(exc))
+    check("and deletes the half-made auction offer",
+          any(m == "DELETE" and u.endswith("auction-9") for m, u, _ in log),
+          [(m, u) for m, u, _ in log])
 
     auction.ebay_request = fake_request
 
