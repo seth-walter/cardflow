@@ -8960,6 +8960,381 @@
    }
   ]
  },
+ "topps_chrome_update_baseball_2026": {
+  "match": [
+   "Topps Chrome Update",
+   "Topps Chrome Update Series",
+   "Topps Chrome Updates"
+  ],
+  "year": "2026",
+  "sport": "baseball",
+  "release": "Dec 9, 2026. 200-card base numbered USC1-USC200. Base variations: Image (Green /99 to SuperFractor), CupFractor (Gold /50 to Rose Gold 1/1), Lightboard Logo (retail). Autos use their own ladder (Refractor /499 ... Red /5).",
+  "source": "https://www.checklistinsider.com/2026-topps-chrome-update-series-baseball; https://baseball.cards/checklists/2026-topps-chrome-update-baseball/",
+  "parallels": [
+   {
+    "name": "Refractor",
+    "run": null,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Prism Refractor",
+    "run": null,
+    "exclusive": "hobby",
+    "confidence": "high"
+   },
+   {
+    "name": "Negative Refractor",
+    "run": null,
+    "exclusive": "hobby",
+    "confidence": "high"
+   },
+   {
+    "name": "Yellow Refractor",
+    "run": 275,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Pink Refractor",
+    "run": 250,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Pink Lava Refractor",
+    "run": 250,
+    "exclusive": null,
+    "confidence": "low",
+    "note": "only baseball.cards lists it"
+   },
+   {
+    "name": "Aqua Refractor",
+    "run": 199,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Aqua Lava Refractor",
+    "run": 199,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Blue Refractor",
+    "run": 150,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Blue Lava Refractor",
+    "run": 150,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Green Refractor",
+    "run": 99,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Green Lava Refractor",
+    "run": 99,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Purple Refractor",
+    "run": 75,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Purple Lava Refractor",
+    "run": 75,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "75th Anniversary Refractor",
+    "run": 75,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Gold Refractor",
+    "run": 50,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Gold Lava Refractor",
+    "run": 50,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "White Refractor",
+    "run": 30,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Orange Refractor",
+    "run": 25,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Orange Lava Refractor",
+    "run": 25,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Black Refractor",
+    "run": 10,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Black Lava Refractor",
+    "run": 10,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Red Refractor",
+    "run": 5,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Red Lava Refractor",
+    "run": 5,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "FrozenFractor",
+    "run": 5,
+    "exclusive": "hobby",
+    "confidence": "low",
+    "note": "Checklist Insider prints the run as '-5/0'; Cardsmiths lists /5"
+   },
+   {
+    "name": "SuperFractor",
+    "run": 1,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Printing Plate",
+    "run": 1,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Molten Mercury Refractor",
+    "run": 13,
+    "exclusive": "fdi jumbo",
+    "confidence": "high"
+   },
+   {
+    "name": "Wave Refractor",
+    "run": null,
+    "exclusive": "jumbo",
+    "confidence": "high"
+   },
+   {
+    "name": "Aqua Wave Refractor",
+    "run": 199,
+    "exclusive": "jumbo",
+    "confidence": "high"
+   },
+   {
+    "name": "Blue Wave Refractor",
+    "run": 150,
+    "exclusive": "jumbo",
+    "confidence": "high"
+   },
+   {
+    "name": "Green Wave Refractor",
+    "run": 99,
+    "exclusive": "jumbo",
+    "confidence": "high"
+   },
+   {
+    "name": "Purple Wave Refractor",
+    "run": 75,
+    "exclusive": "jumbo",
+    "confidence": "high"
+   },
+   {
+    "name": "Gold Wave Refractor",
+    "run": 50,
+    "exclusive": "jumbo",
+    "confidence": "high"
+   },
+   {
+    "name": "Orange Wave Refractor",
+    "run": 25,
+    "exclusive": "jumbo",
+    "confidence": "high"
+   },
+   {
+    "name": "Black Wave Refractor",
+    "run": 10,
+    "exclusive": "jumbo",
+    "confidence": "high"
+   },
+   {
+    "name": "Red Wave Refractor",
+    "run": 5,
+    "exclusive": "jumbo",
+    "confidence": "high"
+   },
+   {
+    "name": "Geometric Refractor",
+    "run": null,
+    "exclusive": "breaker delight",
+    "confidence": "high"
+   },
+   {
+    "name": "Green Geometric Refractor",
+    "run": 99,
+    "exclusive": "breaker delight",
+    "confidence": "high"
+   },
+   {
+    "name": "Purple Geometric Refractor",
+    "run": 75,
+    "exclusive": "breaker delight",
+    "confidence": "high"
+   },
+   {
+    "name": "Gold Geometric Refractor",
+    "run": 50,
+    "exclusive": "breaker delight",
+    "confidence": "high"
+   },
+   {
+    "name": "Orange Geometric Refractor",
+    "run": 25,
+    "exclusive": "breaker delight",
+    "confidence": "high"
+   },
+   {
+    "name": "Black Geometric Refractor",
+    "run": 10,
+    "exclusive": "breaker delight",
+    "confidence": "high"
+   },
+   {
+    "name": "Red Geometric Refractor",
+    "run": 5,
+    "exclusive": "breaker delight",
+    "confidence": "high"
+   },
+   {
+    "name": "Blue X-Fractor",
+    "run": 150,
+    "exclusive": "mega",
+    "confidence": "high"
+   },
+   {
+    "name": "Green X-Fractor",
+    "run": 99,
+    "exclusive": "mega",
+    "confidence": "high"
+   },
+   {
+    "name": "Purple X-Fractor",
+    "run": 75,
+    "exclusive": "mega",
+    "confidence": "high"
+   },
+   {
+    "name": "Gold X-Fractor",
+    "run": 50,
+    "exclusive": "mega",
+    "confidence": "high"
+   },
+   {
+    "name": "Orange X-Fractor",
+    "run": 25,
+    "exclusive": "mega",
+    "confidence": "high"
+   },
+   {
+    "name": "Black X-Fractor",
+    "run": 10,
+    "exclusive": "mega",
+    "confidence": "high"
+   },
+   {
+    "name": "Red, White & Blue Refractor",
+    "run": null,
+    "exclusive": "value blaster",
+    "confidence": "high"
+   },
+   {
+    "name": "Baseball Seams Refractor",
+    "run": null,
+    "exclusive": "value blaster",
+    "confidence": "high"
+   },
+   {
+    "name": "RayWave Refractor",
+    "run": null,
+    "exclusive": "value blaster",
+    "confidence": "high"
+   },
+   {
+    "name": "Aqua RayWave Refractor",
+    "run": 199,
+    "exclusive": "value blaster",
+    "confidence": "high"
+   },
+   {
+    "name": "Blue RayWave Refractor",
+    "run": 150,
+    "exclusive": "value blaster",
+    "confidence": "high"
+   },
+   {
+    "name": "Green RayWave Refractor",
+    "run": 99,
+    "exclusive": "value blaster",
+    "confidence": "high"
+   },
+   {
+    "name": "Purple RayWave Refractor",
+    "run": 75,
+    "exclusive": "value blaster",
+    "confidence": "high"
+   },
+   {
+    "name": "Gold RayWave Refractor",
+    "run": 50,
+    "exclusive": "value blaster",
+    "confidence": "high"
+   },
+   {
+    "name": "Orange RayWave Refractor",
+    "run": 25,
+    "exclusive": "value blaster",
+    "confidence": "high"
+   },
+   {
+    "name": "Black RayWave Refractor",
+    "run": 10,
+    "exclusive": "value blaster",
+    "confidence": "high"
+   }
+  ]
+ },
  "topps_chrome_sapphire_baseball_2024": {
   "match": [
    "Topps Chrome Sapphire",
@@ -9693,6 +10068,218 @@
     "run": 1,
     "exclusive": null,
     "confidence": "low"
+   }
+  ]
+ },
+ "topps_stadium_club_basketball_2025_26": {
+  "match": [
+   "Topps Stadium Club",
+   "Stadium Club"
+  ],
+  "year": "2025-26",
+  "sport": "basketball",
+  "release": "Nov 25, 2026 (Members Only boxes Dec 3, 2026). 200-card base, 50 rookies. Paper base with foil colour parallels; Members Only boxes add a chrome base set. Autos SCBA-, Members Only autos MOA-, chrome autos SCA-.",
+  "source": "https://www.checklistinsider.com/2025-26-topps-stadium-club-basketball; theserialkingchecklists.com (Members Only Chrome ladder)",
+  "parallels": [
+   {
+    "name": "Light Blue",
+    "run": null,
+    "exclusive": "mega",
+    "confidence": "high"
+   },
+   {
+    "name": "Lime Green",
+    "run": null,
+    "exclusive": "value blaster",
+    "confidence": "high"
+   },
+   {
+    "name": "Pink",
+    "run": null,
+    "exclusive": "fat pack",
+    "confidence": "high"
+   },
+   {
+    "name": "Night Vision",
+    "run": null,
+    "exclusive": "hobby",
+    "confidence": "high"
+   },
+   {
+    "name": "Bronze",
+    "run": null,
+    "exclusive": "hobby",
+    "confidence": "high"
+   },
+   {
+    "name": "Turquoise",
+    "run": null,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Gray",
+    "run": 250,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Yellow",
+    "run": 199,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Blue",
+    "run": 150,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Green",
+    "run": 99,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Purple",
+    "run": 75,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Gold",
+    "run": 50,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Orange",
+    "run": 25,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Black",
+    "run": 10,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Club Reserve",
+    "run": 10,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Gold Rainbow",
+    "run": 1,
+    "exclusive": null,
+    "confidence": "high"
+   },
+   {
+    "name": "Members Only Chrome Pink Refractor",
+    "run": null,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Light Blue Refractor",
+    "run": null,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Lime Green Refractor",
+    "run": null,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Lavender Refractor",
+    "run": null,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Indigo Refractor",
+    "run": null,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Donuts Refractor",
+    "run": null,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Blue Refractor",
+    "run": 150,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Green Refractor",
+    "run": 99,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Purple Refractor",
+    "run": 75,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Gold Refractor",
+    "run": 50,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Pulsar Refractor",
+    "run": 30,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Orange Refractor",
+    "run": 25,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Black Refractor",
+    "run": 10,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome Red Refractor",
+    "run": 5,
+    "exclusive": "members only",
+    "confidence": "high",
+    "note": "chrome version of the base card, Members Only boxes"
+   },
+   {
+    "name": "Members Only Chrome SuperFractor",
+    "run": 1,
+    "exclusive": "members only",
+    "confidence": "high"
    }
   ]
  },

@@ -144,6 +144,10 @@ Fields that decide the title:
 - Chrome vs paper and Update vs flagship: read the front logo and the back card-number
   prefix (USC = Topps Chrome Update, US = Topps Update paper, BCP = Bowman Chrome
   prospect, BP = Bowman paper prospect).
+- Topps Stadium Club: full-bleed photo with a small foil "Stadium Club" logo. Paper
+  parallels are named by the foil colour ("Gray" /250, "Yellow" /199, "Turquoise",
+  "Bronze", "Night Vision", "Club Reserve" /10, "Gold Rainbow" 1/1). A chrome
+  (refractor) Stadium Club base card is "Members Only Chrome <Colour> Refractor".
 - print_run: the denominator with a slash, e.g. "/10", "/199"; "1/1" for one of ones.
 - rookie: true when an RC logo or "Rookie" designation is printed on the card.
 - autographed: "Yes" only for a real on-card or sticker autograph; real autos carry
