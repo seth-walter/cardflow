@@ -60,6 +60,11 @@ def recommend_start_price(price_data: Dict[str, Any], current_price: float) -> D
         why = "no sold comps - open near your current price rather than gamble"
 
     start = price_point(market * ratio)
+    default = settings.AUCTION_DEFAULT_START
+    if default > 0:
+        why = "your ${:.2f} default opener (the comps alone would open at ${:.2f}: {})".format(
+            default, start, why)
+        start = round(default, 2)
     if start < settings.AUCTION_MIN_START:
         start = round(settings.AUCTION_MIN_START, 2)
         why += "; raised to your ${:.2f} minimum".format(start)

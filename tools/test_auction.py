@@ -22,7 +22,27 @@ def check(label, condition, detail=""):
 
 
 def main():
-    print("\n1. The opening bid follows how well the price is known")
+    print("\n1a. Every auction opens at the default opener")
+    from config import settings
+    settings.AUCTION_DEFAULT_START = 1.99
+    for data, price, label in (
+            ({"estimated_price": 40.0, "count": 12, "basis": "sold", "needs_review": False}, 41.99, "$40 liquid card"),
+            ({"estimated_price": 500.0, "count": 5, "basis": "sold", "needs_review": False}, 549.99, "$500 card"),
+            ({"estimated_price": 25.0, "count": 9, "basis": "ask", "needs_review": False}, 24.99, "asking-price card")):
+        advice = auction.recommend_start_price(data, price)
+        check("{} opens at $1.99".format(label), advice["start_price"] == 1.99, advice)
+    advice = auction.recommend_start_price(
+        {"estimated_price": 40.0, "count": 12, "basis": "sold", "needs_review": False}, 41.99)
+    check("reason names the default and what the comps would say",
+          "$1.99 default" in advice["reason"] and "$9.99" in advice["reason"], advice["reason"])
+    check("market price still reported", advice["market_price"] == 40.0, advice)
+    settings.AUCTION_MIN_START = 2.50
+    check("the minimum still wins over a lower default",
+          auction.recommend_start_price({"estimated_price": 40.0}, 40.0)["start_price"] == 2.50)
+    settings.AUCTION_MIN_START = 0.99
+
+    print("\n1. With the default off (0), the opening bid follows how well the price is known")
+    settings.AUCTION_DEFAULT_START = 0
     liquid = auction.recommend_start_price(
         {"estimated_price": 40.0, "count": 12, "basis": "sold", "needs_review": False}, 41.99)
     check("many sales opens low", liquid["start_price"] == 9.99, liquid)
@@ -43,6 +63,7 @@ def main():
     check("never below a dollar",
           auction.recommend_start_price({"estimated_price": 0.50, "basis": "ask"}, 0.50)
           ["start_price"] == 0.99)
+    settings.AUCTION_DEFAULT_START = 1.99
 
     print("\n2. Converting ends the fixed price before creating the auction")
     calls = []

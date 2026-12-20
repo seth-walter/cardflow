@@ -112,6 +112,10 @@ AUCTION_DURATION = os.getenv("AUCTION_DURATION", "DAYS_7")
 # The lowest opening bid you will accept, whatever the comps say. Set it to what a
 # card costs you to list, sell and ship so no auction can lose money.
 AUCTION_MIN_START = float(os.getenv("AUCTION_MIN_START", "0.99"))
+# Every auction opens here by default (new drafts, Repricer and Promote suggestions),
+# instead of a share of the comps. A low opener draws bidders and lets the market set
+# the price. 0 goes back to opening from the comps (25-90% of market value).
+AUCTION_DEFAULT_START = float(os.getenv("AUCTION_DEFAULT_START", "1.99"))
 # Auctions for cards worth at least this get the boxed (OVER_20) shipping policy from
 # the start. eBay will not let shipping be raised once an auction has a bid, so a card
 # that might be bid past $20 - where eBay Standard Envelope stops - has to list boxed.

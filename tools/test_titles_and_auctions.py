@@ -143,10 +143,14 @@ def main():
 
     print("\n8. Under $50 goes to auction, with an opening bid")
     settings.AUCTION_UNDER, settings.AUCTION_MIN_START = 50.0, 0.99
+    settings.AUCTION_DEFAULT_START = 1.99
     liquid = {"estimated_price": 12.0, "basis": "sold", "count": 10}
     plan = choose_listing_format(liquid, 12.0)
     check("auction chosen", plan["format"] == "AUCTION", plan)
-    check("liquid card opens at a quarter, on a .99", plan["start_price"] == 2.99, plan)
+    check("new auction draft opens at the $1.99 default", plan["start_price"] == 1.99, plan)
+    settings.AUCTION_DEFAULT_START = 0
+    plan = choose_listing_format(liquid, 12.0)
+    check("default off: liquid card opens at a quarter, on a .99", plan["start_price"] == 2.99, plan)
     check("net after fees reported", 0 < plan["net_at_start"] < plan["start_price"], plan)
     check("$50 and up stays Buy It Now",
           choose_listing_format(liquid, 50.0)["format"] == "FIXED_PRICE")
@@ -158,6 +162,7 @@ def main():
     check("AUCTION_UNDER=0 turns it off",
           choose_listing_format(liquid, 12.0)["format"] == "FIXED_PRICE")
     settings.AUCTION_UNDER = 50.0
+    settings.AUCTION_DEFAULT_START = 1.99
     check("price points", [price_point(v) for v in (0.4, 3.0, 3.75, 12.37)] == [0.99, 2.99, 3.99, 11.99])
 
     print("\n9. Offer payloads per format")
