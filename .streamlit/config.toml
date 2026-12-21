@@ -1,0 +1,11 @@
+[theme]
+base = "dark"
+primaryColor = "#7C83FD"
+backgroundColor = "#0F1117"
+secondaryBackgroundColor = "#181B24"
+textColor = "#E7E9EE"
+font = "sans serif"
+
+[client]
+# Hides Streamlit's "Deploy" button and developer menu items: this app runs locally.
+toolbarMode = "minimal"
