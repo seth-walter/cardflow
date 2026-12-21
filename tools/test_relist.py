@@ -7,6 +7,7 @@ Run: python tools/test_relist.py
 
 import json
 import os
+import re
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -258,10 +259,13 @@ def test_page():
     check("page renders", not at.exception, at.exception)
     at.sidebar.button[0].click().run()
     check("loads without error", not at.exception, at.exception)
-    labels = {m.label: m.value for m in at.metric}
+    tiles = "".join(str(m.value) for m in at.markdown if "cf-stat" in str(m.value))
+    # ui.stats draws HTML tiles (older versions used st.metric): read either.
+    labels = dict(re.findall(r'cf-stat-label">([^<]*)</div><div class="cf-stat-value">([^<]*)<', tiles))
+    labels.update({m.label: m.value for m in at.metric})
     check("counts shown", labels.get("No bids") == "1" and labels.get("Ship boxed") == "1"
-          and labels.get("Already back up") == "2", labels)
-    check("ship-boxed table shown", any("Ship these boxed" in str(s.value) for s in at.subheader))
+          and labels.get("Back up") == "2", labels)
+    check("ship-boxed list shown", any("Gasly Red /5" in str(s.value) for s in at.markdown))
     go = [b for b in at.button if str(b.label).startswith("Relist 1")]
     check("relist button waits for confirmation", go and go[0].disabled)
     [c for c in at.checkbox if "back up on eBay" in str(c.label)][0].check().run()
