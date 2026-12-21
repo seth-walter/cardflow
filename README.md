@@ -194,6 +194,25 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
 - Only CardFlow-made listings can be relisted here. Seller Hub ones are linked so you
   can relist them there.
 
+### Markdowns page
+- A **daily list of price cuts, ready to approve with one button.** Every morning at 7am
+  the "CardFlow Markdowns" Windows scheduled task runs `tools/build_markdowns.py`, which
+  reads your live listings and saves a plan to `data/markdown_plan.json`. It never
+  changes eBay; only **Approve ticked markdowns** on the page does.
+- A listing is offered a cut once it has sat unsold 14 days at its price. The new price
+  is just under the cheapest live listing of the same card. Lots, other print runs,
+  autos, graded copies, other grades, other parallels, other years and other card
+  numbers don't count. With no such listing it gets a standard cut.
+- Never more than 10% off per week, never below 80% of sold comps (or of the current
+  price when there are none), never under $0.99, never a raise. Auctions are skipped.
+- $100+ listings and cards whose pricing needs review are listed but left unticked.
+- Untick or edit any row, then approve. Cuts go through the Repricer's update path
+  (Best Offer floor and envelope/box shipping switch included), are recorded in the
+  reprice history, and are listed under **Recent markdowns**. **Rebuild now** makes a
+  fresh plan at any time.
+- Doesn't use your sold-comps.com quota: sold values come from its cache and your own
+  sales. Tune it with the `MARKDOWN_*` settings in `.env`.
+
 ---
 
 ## 🧰 What you need
