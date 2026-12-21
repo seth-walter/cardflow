@@ -5,6 +5,7 @@ arrival order (1st = front, 2nd = back), queued to background workers that ident
 price, and create the eBay draft, then rendered here for editing and publishing.
 """
 
+import html
 import re
 import tempfile
 import time
@@ -19,7 +20,7 @@ from core.batch_processor import ensure_card_category, reupload_rotated_images
 from core.listing_builder import apply_title_to_description, build_comp_query
 from services import gemini_service
 from services.card_aspects import match_title_year
-from utils import notices
+from utils import notices, ui
 from utils.text_utils import ebay_safe
 from services.comp_links import build_comp_links
 from core.scan_ledger import count as ledger_count, forget_all as ledger_forget
@@ -45,28 +46,7 @@ from services.ebay_offers import (
     suggested_min_offer, update_offer_full,
 )
 
-st.set_page_config(page_title="CardFlow", page_icon="🃏", layout="wide")
-
-st.markdown(
-    """
-    <style>
-    div[data-testid="stVerticalBlockBorderWrapper"] { border-radius: 12px; }
-    .card-title { font-size: 1.02rem; font-weight: 700; margin-bottom: 0.1rem; }
-    .card-sub { font-size: 0.8rem; color: #888; margin-bottom: 0.5rem; }
-    .badge {
-        display: inline-block; padding: 1px 8px; border-radius: 999px;
-        font-size: 0.72rem; font-weight: 700; letter-spacing: 0.02em;
-    }
-    .badge-processing { background: rgba(255,176,32,0.18); color: #b9770e; }
-    .badge-draft      { background: rgba(45,156,219,0.18); color: #1f6f9c; }
-    .badge-published  { background: rgba(39,174,96,0.18);  color: #1e8449; }
-    .badge-error      { background: rgba(235,87,87,0.18);  color: #c0392b; }
-    .badge-review     { background: rgba(241,196,15,0.20); color: #9a7d0a; }
-    .badge-collx      { background: rgba(26,188,156,0.18); color: #148f77; }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+ui.setup_page("CardFlow", "🃏", show_header=False)
 
 missing = settings.missing_required()
 if missing:
@@ -86,13 +66,13 @@ SCAN_DELETE = "deleted"
 SCAN_KEEP = "left in the folder"
 SCAN_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp"}
 
-BADGE_LABELS = {
-    STATUS_PROCESSING: ("badge-processing", "IDENTIFYING"),
-    STATUS_DRAFT: ("badge-draft", "DRAFT READY"),
-    STATUS_PUBLISHED: ("badge-published", "PUBLISHED"),
-    STATUS_ERROR: ("badge-error", "ERROR"),
-    STATUS_COLLX: ("badge-collx", "COLLX PILE"),
-    STATUS_EXPORTED: ("badge-collx", "EXPORTED FOR COLLX"),
+STATUS_PILLS = {
+    STATUS_PROCESSING: ("Identifying", "info"),
+    STATUS_DRAFT: ("Draft", "accent"),
+    STATUS_PUBLISHED: ("Live on eBay", "ok"),
+    STATUS_ERROR: ("Error", "bad"),
+    STATUS_COLLX: ("CollX pile", "muted"),
+    STATUS_EXPORTED: ("Exported for CollX", "muted"),
 }
 
 
@@ -173,142 +153,102 @@ def sync_description_to_title(card_id: str) -> None:
 # --------------------------------------------------------------------- sidebar
 
 with st.sidebar:
-    st.header("🖨️ Scanner")
-
-    folder_value = st.text_input(
-        "Scan inbox folder",
-        value=session.folder,
-        help="The folder your PaperStream Capture profile saves scans into.",
-    )
-    max_cards_value = st.number_input(
-        "Max cards per session",
-        min_value=10,
-        max_value=500,
-        value=session.max_cards,
-        step=10,
-        help="Intake pauses at this many cards so the page stays responsive. "
-             "Publish and clear, then keep scanning.",
-    )
-    workers_value = st.slider(
-        "Identify workers",
-        min_value=1,
-        max_value=6,
-        value=session.workers,
-        help="Cards identified in parallel. 2-3 is safest for OpenAI/eBay rate limits.",
-    )
-    import_existing = st.checkbox(
-        "Import images already in the folder",
-        value=True,
-        help="Off means only images that land after you press Start are picked up.",
-    )
+    ui.side_label("Scanner")
+    st.markdown(ui.pill("Scanning", "ok") if session.is_scanning
+                else ui.pill("Stopped", "muted"), unsafe_allow_html=True)
 
     start_col, stop_col = st.columns(2)
-
-    if start_col.button("▶ Start", type="primary", use_container_width=True, disabled=session.is_scanning):
-        session.start(folder_value, max_cards_value, workers_value, import_existing)
+    if start_col.button("Start scanning", type="primary", use_container_width=True,
+                        disabled=session.is_scanning,
+                        help="Watch the scanner folder. Each card is identified, priced "
+                             "and drafted as its front and back land."):
+        session.start(st.session_state.get("scan_folder", session.folder),
+                      st.session_state.get("max_cards", session.max_cards),
+                      st.session_state.get("workers", session.workers),
+                      st.session_state.get("import_existing", True))
         st.rerun()
 
-    if stop_col.button("⏹ Stop", use_container_width=True, disabled=not session.is_scanning):
+    if stop_col.button("Stop", use_container_width=True, disabled=not session.is_scanning,
+                       help="Stop watching the folder. Cards already scanned keep going."):
         session.stop()
         st.rerun()
 
-    if max_cards_value != session.max_cards:
-        session.set_max_cards(max_cards_value)
-
-    st.toggle("Auto-refresh while scanning", value=True, key="auto_refresh")
+    folder_value = st.text_input(
+        "Scanner folder", value=session.folder, key="scan_folder",
+        help="Where PaperStream Capture saves your scans. CardFlow watches this folder.",
+    )
 
     if "auto_publish_toggle" not in st.session_state:
         st.session_state["auto_publish_toggle"] = session.auto_publish
     session.auto_publish = st.toggle(
-        "Auto-publish confident cards", key="auto_publish_toggle",
-        help="A card goes live on eBay the moment it is identified, only when its price "
-             "comes from real sold comps, nothing is flagged, it shows no sign of a "
-             "premium version (serial number, auto, patch, graded, 1/1, SSP) and it is "
-             "under ${:,.0f}. Every other card waits here as a draft with the reason it "
-             "was held.".format(settings.AUTO_PUBLISH_MAX))
+        "Auto-publish safe cards", key="auto_publish_toggle",
+        help="On: a card goes live on eBay by itself as soon as it's identified, but only "
+             "when everything checks out: priced from real sales (or a cheap card going to "
+             "a $1.99 auction), photos upright, no sign of a hit (serial number, auto, "
+             "patch, graded, 1/1, SSP) and under ${:,.0f}. Everything else waits below for "
+             "you, with the reason. Off: every card waits for you.".format(
+                 settings.AUTO_PUBLISH_MAX))
 
-    if session.is_scanning:
-        st.success("Watching for scans")
-    else:
-        st.info("Idle")
-
-    st.divider()
-    st.subheader("Scan folder")
-
-    st.selectbox(
-        "After publishing, scans are",
-        [SCAN_ARCHIVE, SCAN_DELETE, SCAN_KEEP],
-        key="scan_mode",
-        help="Published scans are cleared out so the next stack starts clean. Archiving "
-             "moves them to a 'published' subfolder; the originals are the only "
-             "full-resolution copies you have left once a card is listed.",
-    )
+    with st.expander("Scanner settings"):
+        max_cards_value = st.number_input(
+            "Cards per session", min_value=10, max_value=500, value=session.max_cards,
+            step=10, key="max_cards",
+            help="Scanning pauses at this many cards so the page stays fast. Clear the "
+                 "session (Cleanup, below) to keep going; extra scans wait in line.",
+        )
+        st.slider(
+            "Cards identified at once", min_value=1, max_value=6, value=session.workers,
+            key="workers",
+            help="How many cards the AI works on in parallel. Higher is faster but can hit "
+                 "rate limits; 3 is a good default. Applies the next time you press Start.",
+        )
+        st.checkbox(
+            "Include scans already in the folder", value=True, key="import_existing",
+            help="On: scans sitting in the folder when you press Start are picked up too. "
+                 "Off: only new scans.",
+        )
+        st.toggle(
+            "Live updates while scanning", value=True, key="auto_refresh",
+            help="Refresh the page every 2 seconds while scanning so new cards appear. "
+                 "Turn off if the page feels sluggish while you edit.",
+        )
+        st.selectbox(
+            "After a card is listed, its scan files are",
+            [SCAN_ARCHIVE, SCAN_DELETE, SCAN_KEEP], key="scan_mode",
+            help="Clears listed scans out of the folder so the next stack starts clean. "
+                 "Moving keeps the full-size originals in a 'published' subfolder.",
+        )
+    if max_cards_value != session.max_cards:
+        session.set_max_cards(max_cards_value)
     # Auto-published cards are cleared by the background worker, the same way.
     session.retire_mode = {SCAN_DELETE: RETIRE_DELETE, SCAN_KEEP: RETIRE_KEEP}.get(
         st.session_state.get("scan_mode"), RETIRE_ARCHIVE)
 
-    # The folder listing is disk I/O, so it only runs when the control is opened
-    # rather than on every interaction with the page.
-    if st.checkbox("I want to empty the scan folder", key="confirm_clear_folder"):
-        inbox_files = []
-        try:
-            inbox_path = Path(folder_value)
-            if inbox_path.is_dir():
-                inbox_files = [p for p in inbox_path.iterdir()
-                               if p.is_file() and p.suffix.lower() in SCAN_EXTENSIONS]
-        except OSError:
-            pass
-
-        st.caption("{} image(s) currently in the folder.".format(len(inbox_files)))
-
-        if st.button("Empty scan folder ({} files)".format(len(inbox_files)),
-                     use_container_width=True, disabled=not inbox_files):
-            removed, failed = 0, 0
-            for path in inbox_files:
-                try:
-                    path.unlink()
-                    removed += 1
-                except OSError:
-                    failed += 1
+    ui.side_label("Fix a problem")
+    with st.expander("Scanner misfed a card"):
+        st.caption("Scans pair up in order: front, back, front, back. If a card went "
+                   "through single or a sheet was skipped, fix the line here before "
+                   "scanning more.")
+        if st.button("List the leftover scan on its own", use_container_width=True,
+                     help="The unpaired scan waiting in line becomes a single-sided card."):
+            if session.flush_single_sided():
+                st.rerun()
+            else:
+                notices.post("sidebar", "warning", "Nothing unpaired in the queue.")
+        if st.button("Throw away scans waiting in line", use_container_width=True,
+                     help="Skips every scan that hasn't been paired yet, so pairing starts "
+                          "fresh with the next scan. Files stay in the folder."):
             session.drop_backlog()
-            notices.post("sidebar", "warning", "Deleted {} file(s).".format(removed)
-                         + (" {} could not be deleted.".format(failed) if failed else ""))
-
-    st.caption("{} scan(s) remembered as already listed.".format(ledger_count()))
-    if st.checkbox("Let me re-list scans I already listed", key="confirm_forget_history"):
-        st.caption("Only do this if you want duplicates: the app will treat every scan "
-                   "as new again.")
-        if st.button("Forget scan history", use_container_width=True):
-            notices.post("sidebar", "warning",
-                         "Forgot {} remembered scan(s).".format(ledger_forget()))
-
-    st.divider()
-    st.subheader("Misfeed tools")
-    st.caption(
-        "Pairing is strictly front, back, front, back in scan order. "
-        "If a sheet was dropped, fix the queue here before scanning more."
-    )
-
-    tool_left, tool_right = st.columns(2)
-    if tool_left.button("Queue leftover as single-sided", use_container_width=True):
-        if session.flush_single_sided():
             st.rerun()
-        else:
-            notices.post("sidebar", "warning", "Nothing unpaired in the queue.")
 
-    if tool_right.button("Drop queued images", use_container_width=True):
-        session.drop_backlog()
-        st.rerun()
-
-    st.divider()
-    with st.expander("Add images manually"):
+    with st.expander("Add photos without the scanner"):
         manual_files = st.file_uploader(
-            "Upload in front, back order",
+            "Photos, in front, back order",
             type=["jpg", "jpeg", "png", "webp"],
             accept_multiple_files=True,
             key="manual_upload",
         )
-        if manual_files and st.button("Queue uploaded images", use_container_width=True):
+        if manual_files and st.button("Add these photos", use_container_width=True):
             staging = Path(tempfile.gettempdir()) / "ebay_card_lister_manual"
             staging.mkdir(parents=True, exist_ok=True)
             staged_paths = []
@@ -319,15 +259,51 @@ with st.sidebar:
             session.enqueue_paths(staged_paths)
             st.rerun()
 
-    st.divider()
-    if st.checkbox("I want to clear this session"):
-        if st.button("Clear all cards", type="secondary", use_container_width=True):
-            for key in [k for k in st.session_state.keys() if k.startswith(
-                ("title_", "price_", "desc_", "offers_", "minoffer_", "select_", "seeded_")
-            )]:
-                del st.session_state[key]
-            session.reset()
-            st.rerun()
+    with st.expander("Cleanup"):
+        if st.checkbox("I want to clear this session",
+                       help="Removes every card from this page. Live listings are not "
+                            "touched, and listed scans are still remembered."):
+            if st.button("Clear all cards", type="secondary", use_container_width=True):
+                for key in [k for k in st.session_state.keys() if k.startswith(
+                    ("title_", "price_", "desc_", "offers_", "minoffer_", "select_", "seeded_")
+                )]:
+                    del st.session_state[key]
+                session.reset()
+                st.rerun()
+
+        # The folder listing is disk I/O, so it only runs when the control is opened
+        # rather than on every interaction with the page.
+        if st.checkbox("I want to empty the scanner folder", key="confirm_clear_folder",
+                       help="Permanently deletes the scan images in the folder."):
+            inbox_files = []
+            try:
+                inbox_path = Path(folder_value)
+                if inbox_path.is_dir():
+                    inbox_files = [p for p in inbox_path.iterdir()
+                                   if p.is_file() and p.suffix.lower() in SCAN_EXTENSIONS]
+            except OSError:
+                pass
+
+            if st.button("Delete {} scan file(s)".format(len(inbox_files)),
+                         use_container_width=True, disabled=not inbox_files):
+                removed, failed = 0, 0
+                for path in inbox_files:
+                    try:
+                        path.unlink()
+                        removed += 1
+                    except OSError:
+                        failed += 1
+                session.drop_backlog()
+                notices.post("sidebar", "warning", "Deleted {} file(s).".format(removed)
+                             + (" {} could not be deleted.".format(failed) if failed else ""))
+
+        if st.checkbox("Let me list scans I already listed", key="confirm_forget_history",
+                       help="CardFlow remembers {} listed scan(s) and skips them, so nothing "
+                            "is listed twice. Only forget them if you want duplicates."
+                            .format(ledger_count())):
+            if st.button("Forget listed scans", use_container_width=True):
+                notices.post("sidebar", "warning",
+                             "Forgot {} remembered scan(s).".format(ledger_forget()))
 
     notices.show("sidebar")
 
@@ -340,29 +316,39 @@ st.session_state["_rendered_version"] = session.version
 cards = session.snapshot()
 stats = session.stats()
 
-st.title("🃏 CardFlow")
-st.caption("Scan a stack on the fi-7160 — cards land here and identify themselves as they feed.")
-
-metric_cols = st.columns(7)
-metric_cols[0].metric("Cards", "{} / {}".format(stats["total"], stats["max_cards"]))
-metric_cols[1].metric("Identifying", stats["processing"])
-metric_cols[2].metric("Drafts ready", stats["drafts"])
-metric_cols[3].metric("Published", stats["published"])
-metric_cols[4].metric("Errors", stats["errors"])
-metric_cols[6].metric(
-    "CollX pile", stats["collx"],
-    delta="{} exported".format(stats["collx_exported"]) if stats["collx_exported"] else None,
-    delta_color="off",
-    help="Cards under ${:.0f} (COLLX_UNDER) wait here for the Card Dealer Pro export."
-    .format(settings.COLLX_UNDER) if settings.COLLX_UNDER > 0 else "Off: COLLX_UNDER is 0.",
-)
-metric_cols[5].metric(
-    "Images queued", stats["backlog"],
-    delta="{} dup skipped".format(stats["skipped_duplicates"]) if stats["skipped_duplicates"] else None,
-    delta_color="off",
+ui.header(
+    "CardFlow",
+    "Feed cards through the scanner. Each one is identified, priced and listed as it lands.",
+    status=("Scanning", "ok") if session.is_scanning else ("Stopped", "muted"),
 )
 
-st.progress(min(1.0, stats["total"] / float(stats["max_cards"])))
+waiting_for_you = sum(1 for c in cards if c.get("status") == STATUS_DRAFT)
+tiles = [
+    ("Scanned", "{} / {}".format(stats["total"], stats["max_cards"])),
+    ("Identifying", stats["processing"]),
+    ("Waiting for you", waiting_for_you),
+    ("Live on eBay", stats["published"]),
+    ("Errors", stats["errors"]),
+    ("Images queued", stats["backlog"]),
+]
+helps = [
+    "Cards in this session, out of the per-session limit (Scanner settings).",
+    "Cards the AI is reading and pricing right now.",
+    "Drafts that need a look or a click before they go live.",
+    "Listed on eBay from this session, by you or by auto-publish.",
+    "Cards that failed. Each one has a Retry button.",
+    "Scans waiting to be paired or for room under the card limit."
+    + (" {} already-listed scan(s) were skipped.".format(stats["skipped_duplicates"])
+       if stats["skipped_duplicates"] else ""),
+]
+if settings.COLLX_UNDER > 0:
+    tiles.append(("CollX pile", stats["collx"]))
+    helps.append("Cards under ${:.0f} set aside for the Card Dealer Pro export.".format(
+        settings.COLLX_UNDER))
+ui.stats(tiles, helps)
+
+if stats["total"]:
+    st.progress(min(1.0, stats["total"] / float(stats["max_cards"])))
 
 if stats["paused_for_cap"]:
     st.warning(
@@ -374,8 +360,8 @@ elif stats["capacity_left"] <= 10 and stats["total"]:
 
 if stats["skipped_duplicates"]:
     st.info(
-        "Skipped {} scan(s) already listed from a previous session - they were not "
-        "listed twice. See the activity log for which ones.".format(
+        "Skipped {} scan(s) already listed in an earlier session, so nothing was listed "
+        "twice. The activity log at the bottom says which.".format(
             stats["skipped_duplicates"])
     )
 
@@ -405,10 +391,10 @@ if out_of_credit:
         st.rerun()
 
 if not session.is_scanning and not cards:
-    st.info(
-        "Point the sidebar at your PaperStream output folder and press **Start**, then feed "
-        "the stack. Scan duplex so each card produces a front then a back image."
-    )
+    ui.empty_state(
+        "Ready when you are",
+        "Press Start scanning in the sidebar, then feed the stack (duplex, so each card "
+        "gives a front and a back).")
 
 
 # ------------------------------------------------------------------ live sync
@@ -423,12 +409,11 @@ def live_sync():
         st.rerun(scope="app")
 
     if not session.is_scanning:
-        st.caption("Auto-refresh off (scanner stopped).")
         return
 
     # No folder listing here: this ticks every 2s, and the queued-images metric above
     # already reports intake without touching the disk.
-    st.caption("Live at {} · {} job(s) running".format(
+    st.caption("Live · updated {} · {} card(s) in progress".format(
         time.strftime("%H:%M:%S"), session.stats()["active_jobs"]))
 
 
@@ -475,10 +460,13 @@ def render_card_previews(card_id: str) -> None:
         if thumb and Path(thumb).exists():
             image_slot.image(thumb, width=130)
 
+    # Only turns made here since the photos were uploaded need saying: scans the
+    # pipeline turned upright were uploaded that way already.
+    uploaded = list(card.get("uploaded_rotations") or [0, 0])
     turned = []
-    if card.get("front_rotation"):
+    if card.get("front_rotation", 0) != uploaded[0]:
         turned.append("front {}°".format(card["front_rotation"]))
-    if card.get("back_rotation"):
+    if card.get("back_rotation", 0) != uploaded[1]:
         turned.append("back {}°".format(card["back_rotation"]))
     if turned:
         st.caption("rotated " + ", ".join(turned) + " · applied on publish")
@@ -493,28 +481,27 @@ def render_card_details(card_id: str) -> None:
     """
     card = session.get_card(card_id) or {}
     status = card.get("status", STATUS_PROCESSING)
-    badge_class, badge_text = BADGE_LABELS.get(status, BADGE_LABELS[STATUS_PROCESSING])
-
     heading = card.get("title") or card.get("card_name") or card.get("front_name", "")
-    pages = card.get("front_name", "")
-    pages += " + " + card["back_name"] if card.get("back_name") else " (single-sided)"
 
-    review_badge = ""
-    if card.get("needs_review") and status == STATUS_DRAFT:
-        review_badge = '<span class="badge badge-review">NEEDS PRICE REVIEW</span> &nbsp; '
-    if card.get("auto_hold") and status == STATUS_DRAFT:
-        review_badge += '<span class="badge badge-review">HELD FOR YOU</span> &nbsp; '
+    tags = [STATUS_PILLS.get(status, STATUS_PILLS[STATUS_PROCESSING])]
+    if status == STATUS_DRAFT:
+        if card.get("value_signals"):
+            tags.append(("Possible hit", "bad"))
+        if card.get("needs_review"):
+            tags.append(("Check price", "warn"))
+        elif card.get("auto_hold"):
+            tags.append(("Held for you", "warn"))
+        if st.session_state.get("format_" + card_id, (
+                FORMAT_AUCTION if card.get("listing_format") == "AUCTION"
+                else FORMAT_FIXED)) == FORMAT_AUCTION:
+            tags.append(("Auction", "info"))
     if card.get("auto_published") and status == STATUS_PUBLISHED:
-        review_badge += '<span class="badge badge-published">AUTO</span> &nbsp; '
-    if status == STATUS_DRAFT and st.session_state.get("format_" + card_id, (
-            FORMAT_AUCTION if card.get("listing_format") == "AUCTION" else FORMAT_FIXED)) == FORMAT_AUCTION:
-        review_badge += '<span class="badge badge-review">AUCTION</span> &nbsp; '
+        tags.append(("Auto", "accent"))
 
     st.markdown(
-        '<div class="card-title">#{} &nbsp; {}</div>'
-        '<div class="card-sub"><span class="badge {}">{}</span> &nbsp; {}{}</div>'.format(
-            card.get("index", 0) + 1, heading, badge_class, badge_text, review_badge, pages
-        ),
+        '<div style="font-size:1.05rem;font-weight:700;margin-bottom:0.25rem">{}</div>'
+        '<div style="margin-bottom:0.6rem">{}</div>'.format(
+            html.escape(heading), ui.pills(tags)),
         unsafe_allow_html=True,
     )
 
@@ -538,14 +525,6 @@ def render_card_details(card_id: str) -> None:
         render_collx_details(card)
         return
 
-    st.caption(
-        "SKU {} · Offer {} · {} ({}) · price source: {}".format(
-            card.get("sku", "—"), card.get("offer_id", "—"),
-            card.get("category_name", "—"), card.get("category_id", "—"),
-            card.get("price_source", "—"),
-        )
-    )
-
     title_value = st.text_input(
         "Title", key="title_" + card_id,
         on_change=sync_description_to_title, args=(card_id,),
@@ -554,35 +533,37 @@ def render_card_details(card_id: str) -> None:
     length = len(title_value)
     if length > 80:
         st.error("Title too long ({}/80). It will be trimmed on publish.".format(length))
-    elif length > 70:
-        st.warning("Title length: {}/80".format(length))
-    else:
-        st.caption("Title length: {}/80".format(length))
+    elif length > 76:
+        st.caption("{}/80 characters".format(length))
 
     listing_format = st.radio(
         "Format", [FORMAT_FIXED, FORMAT_AUCTION], key="format_" + card_id,
         horizontal=True, on_change=offers_on_for_buy_it_now, args=(card_id,),
-        help="Cards under ${:.0f} default to auction (AUCTION_UNDER in .env).".format(
-            settings.AUCTION_UNDER),
+        help="Cards under ${:.0f} start as auctions by default. Buy It Now lets you take "
+             "offers instead.".format(settings.AUCTION_UNDER),
     )
 
-    price_cols = st.columns(3)
+    price_cols = st.columns([1.1, 1, 1.1])
     if listing_format == FORMAT_AUCTION:
         price_cols[0].number_input("Market value", min_value=0.99, step=0.50,
                                    key="price_" + card_id,
                                    help="What the card sells for. Picks the shipping policy.")
-        start_bid = price_cols[1].number_input("Starting bid", min_value=0.99, step=0.50,
-                                               key="start_" + card_id)
-        price_cols[2].metric("You net at the opening bid", "${:,.2f}".format(
-            net_after_fees(float(start_bid))))
+        start_bid = price_cols[1].number_input(
+            "Starting bid", min_value=0.99, step=0.50, key="start_" + card_id,
+            help="If only one person bids, this is what it sells for.")
+        price_cols[2].metric("You keep at the opening bid", "${:,.2f}".format(
+            net_after_fees(float(start_bid))), help="After eBay's fees.")
         reason = card.get("auction_reason") or recommend_start_price(
             card.get("price_data") or {}, float(st.session_state.get("price_" + card_id) or 0)
         )["reason"]
-        st.caption("Opening bid: " + reason + ". One bidder means this is the sale price.")
+        st.caption(ui.md("Opening bid: " + reason))
     else:
         price_cols[0].number_input("Price", min_value=0.99, step=0.50, key="price_" + card_id)
-        price_cols[1].checkbox("Allow offers", key="offers_" + card_id)
-        price_cols[2].number_input("Min offer", min_value=0.01, step=0.50, key="minoffer_" + card_id)
+        price_cols[1].checkbox("Allow offers", key="offers_" + card_id,
+                               help="Buyers can send you a Best Offer.")
+        price_cols[2].number_input("Lowest offer to consider", min_value=0.01, step=0.50,
+                                   key="minoffer_" + card_id,
+                                   help="Offers below this are declined automatically.")
 
     price_data = card.get("price_data") or {}
     basis = price_data.get("basis", card.get("price_basis", "ask"))
@@ -596,48 +577,55 @@ def render_card_details(card_id: str) -> None:
     }.get(price_data.get("source", card.get("price_source", "")), card.get("price_source", ""))
 
     if basis == "sold":
-        st.caption("Priced from {} - {}".format(source_label, price_data.get("detail", "")))
+        price_line = "Priced from {}: {}".format(source_label, price_data.get("detail", ""))
     else:
-        st.caption("Estimate from {} - {}. Not a completed-sale comp.".format(
-            source_label, price_data.get("detail", "")))
-
+        price_line = "Estimate from {}: {}. Not from completed sales.".format(
+            source_label, price_data.get("detail", ""))
     offers = price_data.get("offers") or {}
-    if offers.get("offer_sales"):
-        bin_median = offers.get("bin_median")
-        offer_median = offers.get("offer_median")
-        line = "{:.0f}% of these sales were accepted offers".format(
-            offers.get("offer_share", 0) * 100)
-        if bin_median and offer_median:
-            line += " - offers landed at ${:,.2f} against ${:,.2f} asked".format(
-                offer_median, bin_median)
-        st.caption(line)
+    if offers.get("offer_sales") and offers.get("bin_median") and offers.get("offer_median"):
+        price_line += " · {:.0f}% sold by offer, landing around ${:,.2f}".format(
+            offers.get("offer_share", 0) * 100, offers["offer_median"])
+    st.caption(ui.md(price_line))
 
-    for warning in card.get("title_warnings") or []:
-        st.warning("Check the title: " + warning)
-
+    # Everything that needs a human, in one box instead of a stack of alerts.
+    checks = []
     if card.get("value_signals"):
-        st.warning("Possible hit - confirm the serial/auto/grade and that the comps are for "
-                   "this exact version: " + "; ".join(card["value_signals"]))
-    if card.get("auto_hold") and card.get("status") == STATUS_DRAFT:
-        st.info("Not auto-published: " + "; ".join(card["auto_hold"]))
-
+        checks.append("**Possible hit** ({}): confirm it, and that the comps are for this "
+                      "exact version.".format(", ".join(card["value_signals"])))
     if card.get("needs_review") or price_data.get("needs_review"):
         reasons = price_data.get("review_reasons") or card.get("review_reasons") or []
-        st.warning("Check this price: " + ("; ".join(reasons) if reasons else "thin comp data"))
+        checks.append("**Check the price:** " + ("; ".join(reasons) if reasons
+                                                  else "thin comp data"))
+    for warning in card.get("title_warnings") or []:
+        checks.append("**Check the title:** " + warning)
+    covered = set(card.get("value_signals") or []) | {"price needs review", "title warning"}
+    other_holds = [h for h in card.get("auto_hold") or [] if h not in covered]
+    if other_holds and status == STATUS_DRAFT:
+        checks.append("**Not auto-published:** " + "; ".join(other_holds))
+    if checks:
+        st.warning(ui.md("\n".join("- " + c for c in checks)))
 
-    st.text_area("Description", key="desc_" + card_id, height=110)
+    with st.expander("Description"):
+        st.text_area("Description", key="desc_" + card_id, height=130,
+                     label_visibility="collapsed")
 
     card_data = card.get("card_data") or {}
     comp_links = build_comp_links(card_data)
     if comp_links:
-        st.caption("Check the price yourself — comps for: {}".format(build_comp_query(card_data)))
-        link_cols = st.columns(len(comp_links))
-        for col, (label, url) in zip(link_cols, comp_links):
-            col.link_button(label, url, use_container_width=True)
+        st.markdown(
+            '<div class="cf-muted" style="font-size:0.85rem">Check the price yourself: {}'
+            '</div>'.format(" · ".join(
+                '<a href="{}" target="_blank">{}</a>'.format(html.escape(url, quote=True),
+                                                             html.escape(label))
+                for label, url in comp_links)),
+            unsafe_allow_html=True)
 
     # The raw dumps are large and were being serialised for every card on every rerun,
     # so they are only built when asked for.
-    if st.toggle("Show detected data", key="details_" + card_id):
+    if st.toggle("Show technical details", key="details_" + card_id):
+        st.caption("SKU {} · offer {} · {} ({}) · price source {}".format(
+            card.get("sku", "-"), card.get("offer_id", "-"), card.get("category_name", "-"),
+            card.get("category_id", "-"), card.get("price_source", "-")))
         detail_cols = st.columns(2)
         if card.get("price_data"):
             with detail_cols[0]:
@@ -699,35 +687,87 @@ def collect_collx_item(card):
     return item
 
 
+def render_live_card(card) -> None:
+    """A listed card as one compact row: nothing left to edit, so no form."""
+    thumb_col, text_col = st.columns([1, 12])
+    thumb = card.get("thumb_path")
+    if thumb and Path(thumb).exists():
+        thumb_col.image(thumb, width=48)
+    tags = [STATUS_PILLS[STATUS_PUBLISHED]]
+    if card.get("auto_published"):
+        tags.append(("Auto", "accent"))
+    if card.get("listing_format") == "AUCTION":
+        tags.append(("Auction", "info"))
+    link = card.get("listing_url", "")
+    text_col.markdown(
+        '<div class="cf-row" style="border:none">'
+        '<span class="cf-grow"><b>{}</b></span>{}'
+        '<span class="cf-num">${:,.2f}</span>{}</div>'.format(
+            html.escape(card.get("title") or card.get("card_name") or ""),
+            ui.pills(tags), float(card.get("price") or 0),
+            ' <a href="{}" target="_blank">View on eBay</a>'.format(html.escape(link))
+            if link else ""),
+        unsafe_allow_html=True)
+
+
+VIEW_WAITING = "Waiting for you"
+VIEW_WORKING = "In progress"
+VIEW_LIVE = "Live"
+VIEW_ALL = "All"
+
 if cards:
-    st.subheader("Scanned cards")
+    def in_view(card, view):
+        status = card.get("status", STATUS_PROCESSING)
+        if view == VIEW_WAITING:
+            return status in (STATUS_DRAFT, STATUS_ERROR, STATUS_COLLX)
+        if view == VIEW_WORKING:
+            return status == STATUS_PROCESSING
+        if view == VIEW_LIVE:
+            return status in (STATUS_PUBLISHED, STATUS_EXPORTED)
+        return True
 
-    control_cols = st.columns([1, 1, 2])
-    newest_first = control_cols[0].toggle("Newest first", value=True)
-    # Smaller pages keep full redraws cheap: every card on screen costs ~10ms of
-    # rerun, which is paid again on each page load and auto-refresh tick.
-    page_size = control_cols[1].selectbox("Per page", [5, 10, 25, 50], index=2)
+    counts = {view: sum(1 for c in cards if in_view(c, view))
+              for view in (VIEW_WAITING, VIEW_WORKING, VIEW_LIVE, VIEW_ALL)}
+    labels = {view: "{} ({})".format(view, counts[view]) for view in counts}
+    if "card_view" not in st.session_state:
+        st.session_state["card_view"] = VIEW_WAITING if counts[VIEW_WAITING] else VIEW_ALL
 
-    ordered = list(reversed(cards)) if newest_first else cards
+    control_cols = st.columns([4, 1])
+    with control_cols[0]:
+        view = st.radio(
+            "Show", list(counts), key="card_view", format_func=labels.get,
+            horizontal=True, label_visibility="collapsed") or VIEW_ALL
+    with control_cols[1].popover("View", use_container_width=True):
+        newest_first = st.toggle("Newest first", value=True)
+        # Smaller pages keep full redraws cheap: every card on screen costs ~10ms of
+        # rerun, which is paid again on each page load and auto-refresh tick.
+        page_size = st.selectbox("Cards per page", [5, 10, 25, 50], index=2)
+
+    shown = [c for c in cards if in_view(c, view)]
+    ordered = list(reversed(shown)) if newest_first else shown
     total_pages = max(1, (len(ordered) + page_size - 1) // page_size)
-    page = control_cols[2].number_input(
-        "Page", min_value=1, max_value=total_pages, value=1, step=1
-    )
+    page = 1
+    if total_pages > 1:
+        page = st.number_input("Page", min_value=1, max_value=total_pages, value=1, step=1)
     start = (page - 1) * page_size
     visible = ordered[start:start + page_size]
 
-    st.caption(
-        "Showing {}-{} of {} cards. Edits are kept per card across pages.".format(
-            start + 1, start + len(visible), len(ordered)
-        )
-    )
+    if not visible:
+        ui.empty_state("Nothing here", "No cards in this view yet.")
+    elif total_pages > 1:
+        st.caption("Showing {}-{} of {}. Edits are kept when you change page.".format(
+            start + 1, start + len(visible), len(ordered)))
 
     for card in visible:
         card_id = card["id"]
         status = card.get("status", STATUS_PROCESSING)
 
+        if status == STATUS_PUBLISHED:
+            render_live_card(card)
+            continue
+
         with st.container(border=True):
-            image_col, detail_col = st.columns([1, 5])
+            image_col, detail_col = st.columns([1, 6])
 
             with image_col:
                 render_card_previews(card_id)
@@ -739,13 +779,6 @@ if cards:
                 # buttons below will do, so it has to reach the whole page.
                 if status == STATUS_DRAFT and card.get("offer_id"):
                     st.checkbox("Publish this listing", key="select_" + card_id)
-                elif status == STATUS_PUBLISHED:
-                    if card.get("listing_url"):
-                        st.success("Published{}: {}".format(
-                            " automatically" if card.get("auto_published") else "",
-                            card["listing_url"]))
-                    else:
-                        st.success("Published.")
 
 
 def collect_publish_item(card):
@@ -1028,26 +1061,24 @@ selected_cards = [
 auto_published = [c for c in cards
                   if c.get("auto_published") and c.get("status") == STATUS_PUBLISHED]
 if auto_published:
-    with st.expander("Auto-published this session ({}, ${:,.2f} listed)".format(
+    with st.expander("Discord rows for {} auto-published card(s) (${:,.2f})".format(
             len(auto_published), sum(float(c.get("price") or 0) for c in auto_published))):
-        st.caption("Discord eBay view rows - copy/paste:")
         st.code("\n".join("$ebay view {} 200".format(c["listing_url"])
                           for c in auto_published if c.get("listing_url")))
 
 if ready_to_publish:
-    st.divider()
-    st.subheader("Publish")
+  with st.container(border=True):
+    st.markdown("**Publish drafts**")
 
     scan_mode = st.session_state.get("scan_mode", SCAN_ARCHIVE)
     ready_ids = [c["id"] for c in ready_to_publish]
-    select_cols = st.columns([2, 2, 3])
-    select_cols[0].button("Select all for publish ({})".format(len(ready_ids)),
-                          on_click=select_for_publish, args=(ready_ids, True),
-                          use_container_width=True, disabled=not ready_ids)
-    select_cols[1].button("Clear selection", on_click=select_for_publish,
-                          args=(ready_ids, False), use_container_width=True,
-                          disabled=not selected_cards)
-    publish_cols = st.columns([2, 2, 3])
+    publish_cols = st.columns(4)
+    publish_cols[2].button("Select all ({})".format(len(ready_ids)),
+                           on_click=select_for_publish, args=(ready_ids, True),
+                           use_container_width=True, disabled=not ready_ids)
+    publish_cols[3].button("Clear", on_click=select_for_publish,
+                           args=(ready_ids, False), use_container_width=True,
+                           disabled=not selected_cards)
 
     if publish_cols[0].button(
         "Publish selected ({})".format(len(selected_cards)),
@@ -1070,23 +1101,17 @@ if ready_to_publish:
     flagged = [c for c in ready_to_publish if must_look(c)]
 
     if publish_cols[1].button(
-        "Publish ALL confident ({})".format(len(confident)),
+        "Publish all safe ({})".format(len(confident)),
         use_container_width=True, disabled=not confident,
+        help="Publishes every draft that needs no checking, ticked or not, with your edits.",
     ):
         publish_items([collect_publish_item(c) for c in confident], scan_mode)
 
     if flagged:
-        publish_cols[2].caption(
-            "Publish ALL skips {} card(s) that need your eyes (price review, possible "
-            "hit, title warning, or ${:,.0f}+). Tick those individually once you have "
-            "checked them, then use Publish selected."
-            .format(len(flagged), settings.AUTO_PUBLISH_MAX)
-        )
-    else:
-        publish_cols[2].caption(
-            "Publish ALL ignores the checkboxes and publishes every draft in this "
-            "session, using each card's current edits."
-        )
+        st.caption(ui.md(
+            "{} draft(s) need your eyes first (possible hit, price or title check, or "
+            "${:,.0f}+), so Publish ALL skips them. Tick each one once you've checked it, "
+            "then Publish selected.".format(len(flagged), settings.AUTO_PUBLISH_MAX)))
 
 notices.show("publish")
 show_publish_failures()
@@ -1097,7 +1122,6 @@ show_publish_failures()
 collx_pile = [card for card in cards if card.get("status") == STATUS_COLLX]
 
 if collx_pile or st.session_state.get("last_cdp_export"):
-    st.divider()
     st.subheader("CollX pile (Card Dealer Pro)")
 
     if read_template() is None:

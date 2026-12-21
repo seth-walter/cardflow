@@ -46,11 +46,11 @@ html, body, [class*="css"] {
 h1, h2, h3 { letter-spacing: -0.01em; }
 h1 { font-weight: 700; }
 
-/* Bordered containers become soft cards. */
+/* Bordered containers become soft cards. (The same wrapper also holds unbordered
+   blocks, so only the radius and border colour are set here, never a background.) */
 div[data-testid="stVerticalBlockBorderWrapper"] {
   border-radius: var(--cf-radius);
   border-color: var(--cf-border) !important;
-  background: var(--cf-surface);
 }
 
 /* Metrics as stat tiles. */
@@ -61,10 +61,13 @@ div[data-testid="stMetric"] {
   padding: 0.7rem 0.9rem;
 }
 div[data-testid="stMetricLabel"] p {
-  color: var(--cf-muted); font-size: 0.78rem; font-weight: 600;
+  color: var(--cf-muted); font-size: 0.74rem; font-weight: 600;
   text-transform: uppercase; letter-spacing: 0.04em;
+  white-space: normal; overflow: visible; line-height: 1.25;
 }
-div[data-testid="stMetricValue"] { font-size: 1.6rem; font-weight: 700; }
+div[data-testid="stMetricLabel"] > div { overflow: visible; }
+div[data-testid="stMetricValue"] { font-size: 1.45rem; font-weight: 700; }
+div[data-testid="stMetricValue"] > div { overflow: visible; white-space: nowrap; }
 
 /* Buttons and inputs: rounder, quieter. */
 .stButton > button, .stDownloadButton > button, .stLinkButton > a {
@@ -74,6 +77,22 @@ div[data-baseweb="input"], div[data-baseweb="select"] > div, textarea {
   border-radius: 10px !important;
 }
 
+/* Horizontal radios read as segmented pills (view filters, Buy It Now / Auction). */
+div[role="radiogroup"][aria-orientation="horizontal"], .stRadio div[role="radiogroup"] {
+  gap: 0.4rem; flex-wrap: wrap;
+}
+.stRadio div[role="radiogroup"] > label {
+  background: var(--cf-surface); border: 1px solid var(--cf-border);
+  border-radius: 999px; padding: 0.28rem 0.9rem; margin: 0 !important;
+  transition: border-color 0.15s, background 0.15s;
+}
+.stRadio div[role="radiogroup"] > label:hover { border-color: rgba(124,131,253,0.5); }
+.stRadio div[role="radiogroup"] > label:has(input:checked) {
+  border-color: var(--cf-accent); background: rgba(124,131,253,0.16);
+}
+.stRadio div[role="radiogroup"] > label > div:first-child { display: none; }
+.stRadio div[role="radiogroup"] > label p { font-size: 0.88rem; font-weight: 600; }
+
 /* Sidebar: grouped, with small section labels. */
 section[data-testid="stSidebar"] { border-right: 1px solid var(--cf-border); }
 section[data-testid="stSidebar"] .block-container { padding-top: 1rem; }
@@ -82,6 +101,17 @@ section[data-testid="stSidebar"] .block-container { padding-top: 1rem; }
   text-transform: uppercase; letter-spacing: 0.08em;
   margin: 1.1rem 0 0.35rem 0;
 }
+
+/* Stat tiles (ui.stats): a grid that wraps instead of truncating labels. */
+.cf-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+            gap: 0.6rem; margin: 0.2rem 0 1rem 0; }
+.cf-stat { background: var(--cf-surface); border: 1px solid var(--cf-border);
+           border-radius: var(--cf-radius); padding: 0.65rem 0.85rem; }
+.cf-stat-label { color: var(--cf-muted); font-size: 0.7rem; font-weight: 700;
+                 text-transform: uppercase; letter-spacing: 0.05em; line-height: 1.3; }
+.cf-stat-value { font-size: 1.4rem; font-weight: 700; margin-top: 0.15rem;
+                 font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cf-stat[title] { cursor: help; }
 
 /* Page header. */
 .cf-header { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.15rem; }
@@ -120,6 +150,7 @@ section[data-testid="stSidebar"] .block-container { padding-top: 1rem; }
               margin-bottom: 0.3rem; }
 
 .cf-muted { color: var(--cf-muted); }
+.block-container a:not([data-testid]) { color: var(--cf-accent); }
 </style>
 """
 
@@ -184,10 +215,17 @@ def money(value, cents: bool = True) -> str:
 
 
 def stats(items: Sequence[Tuple[str, object]], helps: Optional[Sequence[str]] = None) -> None:
-    """A row of stat tiles. items = [(label, value)]; keep labels to one or two words."""
-    cols = st.columns(len(items))
-    for index, (col, (label, value)) in enumerate(zip(cols, items)):
-        col.metric(label, value, help=(helps[index] if helps and index < len(helps) else None))
+    """A row of stat tiles that wraps on narrow screens. items = [(label, value)];
+    keep labels to one or two words. helps = hover text per tile."""
+    tiles = []
+    for index, (label, value) in enumerate(items):
+        tip = helps[index] if helps and index < len(helps) and helps[index] else ""
+        tiles.append('<div class="cf-stat"{}><div class="cf-stat-label">{}</div>'
+                     '<div class="cf-stat-value">{}</div></div>'.format(
+                         ' title="{}"'.format(html.escape(tip, quote=True)) if tip else "",
+                         html.escape(str(label)), html.escape(str(value))))
+    st.markdown('<div class="cf-stats">{}</div>'.format("".join(tiles)),
+                unsafe_allow_html=True)
 
 
 def empty_state(title: str, body: str = "") -> None:

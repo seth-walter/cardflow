@@ -87,14 +87,14 @@ def main():
     check("no uncaught exception", not at.exception, [e.value for e in at.exception])
     check("title rendered", any("CardFlow" in str(t.value) for t in at.title))
     check("idle prompt shown", "Start" in body_text(at))
-    check("7 status metrics", len(at.metric) == 7, len(at.metric))
+    check("status tiles shown", "Waiting for you" in body_text(at) and "Live on eBay" in body_text(at))
 
     print("\n2. Start watching a folder")
     at.sidebar.text_input[0].set_value(str(inbox)).run()
     at.sidebar.number_input[0].set_value(10).run()  # cap of 10 cards (widget minimum)
     at.sidebar.button[0].click().run()
     check("no exception after start", not at.exception, [e.value for e in at.exception])
-    check("watching state shown", any("Watching for scans" in str(s.value) for s in at.success))
+    check("scanning state shown", ">Scanning<" in body_text(at))
 
     print("\n3. Scanned pages become cards")
     for i in range(1, 25):  # 12 pairs against a cap of 10
@@ -103,8 +103,7 @@ def main():
     at.run()
     check("no exception with cards", not at.exception, [e.value for e in at.exception])
     check("card titles rendered", "1998 Test Set Sample Card #12" in body_text(at))
-    check("cards capped at 10", any(m.value == "10 / 10" for m in at.metric),
-          [m.value for m in at.metric])
+    check("cards capped at 10", ">10 / 10<" in body_text(at))
     check("one page of edit widgets", len(at.text_input) >= 5, len(at.text_input))
     check("title prefilled", at.text_input[1].value == "1998 Test Set Sample Card #12",
           at.text_input[1].value)
@@ -113,21 +112,21 @@ def main():
     print("\n4. Cap pauses intake")
     check("cap warning shown", any("cap of 10" in str(w.value) for w in at.warning),
           [w.value for w in at.warning])
-    check("leftover images held", any(m.label == "Images queued" and m.value == "4" for m in at.metric),
-          [(m.label, m.value) for m in at.metric])
+    check("leftover images held",
+          'Images queued</div><div class="cf-stat-value">4<' in body_text(at))
 
     print("\n5. Selecting a card reveals the publish action")
     publish_checkboxes = [c for c in at.checkbox if "Publish this listing" in str(c.label)]
     check("25 per page by default: all 10 cards shown", len(publish_checkboxes) == 10,
           len(publish_checkboxes))
-    select_all = [b for b in at.button if str(b.label).startswith("Select all for publish")]
+    select_all = [b for b in at.button if str(b.label).startswith("Select all (")]
     check("select-all offered", len(select_all) == 1, [str(b.label) for b in at.button][:8])
     if select_all:
         select_all[0].click().run()
         check("select-all ticks every draft",
               any("Publish selected (10)" in str(b.label) for b in at.button),
               [str(b.label) for b in at.button if "Publish" in str(b.label)])
-        [b for b in at.button if str(b.label) == "Clear selection"][0].click().run()
+        [b for b in at.button if str(b.label) == "Clear"][0].click().run()
         check("clear selection unticks them",
               any("Publish selected (0)" in str(b.label) for b in at.button),
               [str(b.label) for b in at.button if "Publish" in str(b.label)])
@@ -138,7 +137,7 @@ def main():
           any("Publish selected (1)" in str(b.label) for b in at.button),
           [str(b.label) for b in at.button if "Publish" in str(b.label)])
     check("publish-all offered too",
-          any("Publish ALL" in str(b.label) for b in at.button),
+          any("Publish all safe" in str(b.label) for b in at.button),
           [str(b.label) for b in at.button if "Publish" in str(b.label)])
 
     print("\n6. Rotate buttons turn a card's photo")
@@ -151,19 +150,13 @@ def main():
           [c for c in body_text(at).split("\n") if "rotated" in c][:2])
 
     print("\n7. Comp links are offered for each identified card")
-    check("comp query shown to the user", "Check the price yourself" in body_text(at),
-          [c for c in body_text(at).split("\n") if "Check the price" in c][:1])
-    try:
-        link_buttons = at.get("link_button")
-    except Exception:
-        link_buttons = []
-    labels = [getattr(b, "label", getattr(getattr(b, "proto", None), "label", "")) for b in link_buttons]
-    check("eBay sold link rendered", "eBay sold" in labels, labels[:4])
-    check("price guide link rendered", "SportsCardsPro" in labels, labels[:4])
-    urls = [getattr(getattr(b, "proto", None), "url", "") for b in link_buttons]
+    text = body_text(at)
+    check("comp links shown to the user", "Check the price yourself" in text,
+          [c for c in text.split("\n") if "Check the price" in c][:1])
+    check("eBay sold link rendered", ">eBay sold</a>" in text)
+    check("price guide link rendered", ">SportsCardsPro</a>" in text)
     check("sold link really filters to sold",
-          any("LH_Sold=1" in u and "LH_Complete=1" in u for u in urls),
-          [u[:70] for u in urls[:2]])
+          "LH_Sold=1" in text and "LH_Complete=1" in text)
 
     print("\n8. Clearing the session empties the list")
     clear_toggle = [c for c in at.sidebar.checkbox if "clear this session" in str(c.label)][0]
@@ -172,7 +165,7 @@ def main():
     clear_button.click().run()
     check("no exception after clear", not at.exception, [e.value for e in at.exception])
     check("card list gone", "1998 Test Set Sample Card #12" not in body_text(at))
-    check("counter reset", any(m.value == "0 / 10" for m in at.metric), [m.value for m in at.metric])
+    check("counter reset", ">0 / 10<" in body_text(at))
 
     print("\n9. An empty OpenAI balance is called out, with a way to retry")
 

@@ -135,7 +135,7 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
   else waits as a draft marked **HELD FOR YOU** with the reason. Turn it off in the sidebar.
 - **Possible hits always wait for you.** Serial-numbered, autographed, patch, graded, 1/1,
   SSP/case-hit, Manga and similar cards are never auto-published, never defaulted to an
-  auction, and skipped by Publish ALL. A missed "/5" makes tight, confident comps for the
+  auction, and skipped by Publish all safe. A missed "/5" makes tight, confident comps for the
   base card, so these get a human look whatever the comps say.
 - **Cheap cards with fuzzy comps go to auction.** When comps are thin, scattered or only
   asking prices, but the card's identity is sure and every comp is under the auction line
@@ -146,7 +146,7 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
   different version and the card is held for review.
 - **Review screen** for every card: edit title, price, description, format, offers and
   the opening bid, 25 cards per page.
-- **Select all / Publish selected / Publish ALL confident.**
+- **Select all / Publish selected / Publish all safe.**
 - **Shipping by price:** cards $20 and under use your envelope policy, cards over $20 your
   tracked policy.
 - **Photos hosted on Cloudinary** automatically.
@@ -383,16 +383,16 @@ which `.env` values to fill in.
 
 ## 📦 Daily use
 
-1. **Start:** confirm the scan folder in the sidebar and press **▶ Start**.
-2. **Feed the stack.** Cards appear as *IDENTIFYING*, then *DRAFT READY* with title,
-   price, format and description filled in.
-3. **Review.** Fix titles, prices or rotation, and check anything marked
-   **NEEDS PRICE REVIEW** or with a title warning. Use the comp links to double-check.
-4. **Publish:** **Select all for publish → Publish selected**, or **Publish ALL
-   confident** to send everything that isn't flagged.
+1. **Start:** confirm the scanner folder in the sidebar and press **Start scanning**.
+2. **Feed the stack.** Cards appear as *Identifying*. Safe cards go live on their own
+   (*Live on eBay*, tagged *Auto*); the rest become *Drafts* under **Waiting for you**.
+3. **Review.** Each waiting card says why in one yellow box (possible hit, price or title
+   check). Fix the title, price or rotation; the comp links double-check the price.
+4. **Publish:** tick cards and **Publish selected**, or **Publish all safe** to send
+   every draft that needs no checking.
 5. Read the summary that stays on screen (errors include eBay's exact message), then
    **Dismiss**.
-6. **Clear all cards** in the sidebar when you're ready for a fresh batch.
+6. **Cleanup → Clear all cards** in the sidebar when you're ready for a fresh batch.
 
 Every so often, open **Repricer** to refresh prices on live listings, and **Promote**
 to deal with cards that aren't selling.
