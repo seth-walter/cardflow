@@ -123,6 +123,18 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
   the $20 line, since it can't sell above its price.
 
 ### Publishing
+- **Auto-publish while you scan.** A card goes live on eBay the moment it is identified,
+  with no click, but only when every check agrees: the price comes from real sold comps,
+  nothing about its identity or price is flagged, the title has no warnings, it shows no
+  sign of a premium version, and it is priced under `AUTO_PUBLISH_MAX` ($100). Everything
+  else waits as a draft marked **HELD FOR YOU** with the reason. Turn it off in the sidebar.
+- **Possible hits always wait for you.** Serial-numbered, autographed, patch, graded, 1/1,
+  SSP/case-hit, Manga and similar cards are never auto-published, never defaulted to an
+  auction, and skipped by Publish ALL. A missed "/5" makes tight, confident comps for the
+  base card, so these get a human look whatever the comps say.
+- **Sold price cross-check.** Every sold-comp price is compared with live eBay listings of
+  the same search. If they ask 3x more (and $10+ more), the sold comps are probably for a
+  different version and the card is held for review.
 - **Review screen** for every card: edit title, price, description, format, offers and
   the opening bid, 25 cards per page.
 - **Select all / Publish selected / Publish ALL confident.**

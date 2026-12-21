@@ -91,7 +91,8 @@ def net_after_fees(sale_price: float) -> float:
     return round(sale_price * (1 - settings.EBAY_FEE_RATE) - fixed, 2)
 
 
-def choose_listing_format(price_data: Dict[str, Any], price: float) -> Dict[str, Any]:
+def choose_listing_format(price_data: Dict[str, Any], price: float,
+                          signals=None) -> Dict[str, Any]:
     """Auction or Buy It Now for a new draft, with the opening bid when it is an auction.
 
     Cheap cards sit for months at a fixed price and cost attention every time they get
@@ -115,6 +116,13 @@ def choose_listing_format(price_data: Dict[str, Any], price: float) -> Dict[str,
         # not default to one. Fixed price waits for the seller to look.
         return {"format": "FIXED_PRICE", "start_price": None,
                 "reason": "price needs review, so not defaulted to auction"}
+
+    if signals:
+        # A serial number, auto or slab means the comps could be for a cheaper version
+        # of this card. A $1.99 opener would sell a misread hit for $1.99, so these wait
+        # at a fixed price until the seller has looked.
+        return {"format": "FIXED_PRICE", "start_price": None,
+                "reason": "{} - not defaulted to auction".format("; ".join(signals))}
 
     recommendation = recommend_start_price(price_data or {}, value)
     recommendation["format"] = "AUCTION"

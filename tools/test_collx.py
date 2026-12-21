@@ -85,7 +85,7 @@ def stub_pipeline(price, needs_review=False):
         calls.append(("offer", k["sku"]))
         return {"offerId": "offer-" + k["sku"]}
     bp.create_draft_offer = draft
-    bp.choose_listing_format = lambda price_data, value: {"format": "AUCTION", "start_price": 0.99,
+    bp.choose_listing_format = lambda price_data, value, signals=None: {"format": "AUCTION", "start_price": 0.99,
                                                           "duration": "DAYS_7", "reason": "test"}
     return calls
 

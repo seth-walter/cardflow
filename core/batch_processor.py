@@ -1,5 +1,5 @@
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from config import settings
 from core.image_pairing import uploaded_file_to_data_url
@@ -18,6 +18,7 @@ from services.parallel_catalog import apply_catalog
 from services.serial_check import recheck_serial
 from services.sports_lookup import enrich_sports_card_data
 from services.pricing_service import get_price_estimate
+from services.value_signals import value_signals
 from utils.file_utils import clean_value
 from utils.json_utils import try_parse_json
 
@@ -161,6 +162,7 @@ def process_scanned_card(front_file, back_file=None) -> Dict[str, Any]:
         "needs_review": bool(price_data.get("needs_review", False)),
         "review_reasons": price_data.get("review_reasons", []),
         "title_warnings": title_warnings(card_data),
+        "value_signals": value_signals(card_data, title),
         "price_detail": price_data.get("detail", ""),
         "category_id": category_id,
         "category_name": category_name,
@@ -210,7 +212,8 @@ def create_ebay_draft(card: Dict[str, Any]) -> Dict[str, Any]:
     price = float(card["price"])
     # The format decides the parcel as well as the offer: an auction may be bid past
     # the envelope limit, so a $15+ auction goes up boxed (see ships_boxed).
-    listing_plan = choose_listing_format(price_data, price)
+    listing_plan = choose_listing_format(price_data, price,
+                                         signals=card.get("value_signals") or [])
 
     create_or_replace_inventory_item(
         sku=card["sku"],
@@ -253,6 +256,35 @@ def create_ebay_draft(card: Dict[str, Any]) -> Dict[str, Any]:
         "auction_start_price": listing_plan.get("start_price"),
         "auction_reason": listing_plan.get("reason", ""),
     }
+
+
+def auto_publish_holds(card: Dict[str, Any]) -> List[str]:
+    """Why this card must wait for a human instead of going live by itself. Empty = go.
+
+    Auto-publish is only for cards where every check agrees: a price from real sold
+    comps that nothing flagged, a title with no warnings, no sign of a premium version,
+    and a price low enough that a mistake is small. Anything else is a draft for review.
+    """
+    holds: List[str] = []
+    if card.get("route") != ROUTE_EBAY or not card.get("offer_id"):
+        return ["no eBay draft"]
+    if card.get("price_basis") != "sold":
+        holds.append("priced from asking prices, not sold comps")
+    if card.get("needs_review") or card.get("price_confidence") != "high":
+        holds.append("price needs review")
+    if card.get("title_warnings"):
+        holds.append("title warning")
+    holds += card.get("value_signals") or []
+    try:
+        price = float(card.get("price") or 0)
+    except (TypeError, ValueError):
+        price = 0.0
+    if price <= 0:
+        holds.append("no price")
+    elif price >= settings.AUTO_PUBLISH_MAX:
+        holds.append("${:,.2f} is at or over your ${:,.0f} review line".format(
+            price, settings.AUTO_PUBLISH_MAX))
+    return holds
 
 
 # Backwards-compatible alias for the old upload-driven flow.

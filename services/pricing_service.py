@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 
 from config import settings
 from core.listing_builder import build_comp_query
+import services.price_sources as price_sources
 from services.price_sources import SOLD_SOURCES, ebay_active
 from utils.text_utils import damage_terms
 
@@ -87,6 +88,7 @@ def _estimate(card_data: Dict[str, Any]) -> Dict[str, Any]:
 
         if quote:
             quote = score_quote(quote)
+            quote = _cross_check_asks(quote, card_data)
             return _as_price_data(_note_damage(quote, flaws), query)
 
     try:
@@ -113,6 +115,44 @@ def _estimate(card_data: Dict[str, Any]) -> Dict[str, Any]:
         "url": "",
         "offers": {},
     }
+
+
+def _cross_check_asks(quote: Dict[str, Any], card_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Second opinion on a sold price: what the same card is listed for right now.
+
+    One sold source decides the price, and a source that matched the wrong card (a base
+    card's sales for a parallel, an old PriceCharting entry) looks just as confident as
+    a right one. When live copies of the exact same search are asking several times the
+    sold price, the sold price is probably for something else, so a human looks first.
+    Asking prices never lower or raise the price here; they only raise the flag.
+    """
+    ratio = settings.CROSSCHECK_ASK_RATIO
+    if ratio <= 0 or quote.get("basis") != "sold":
+        return quote
+    sold = float(quote.get("price") or 0)
+    if sold <= 0:
+        return quote
+    try:
+        # Through the price_sources module, so tests that stub its search stub this too.
+        summary = price_sources.summarize_comps(
+            price_sources.ebay_browse_search(build_comp_query(card_data), limit=12))
+    except Exception:
+        return quote
+    if summary.get("median") is None or summary["count"] < 2:
+        return quote
+
+    asking = float(summary["median"]) * settings.ASK_TO_SOLD_FACTOR
+    quote["ask_check"] = {"median": summary["median"], "count": summary["count"],
+                          "low": summary.get("low")}
+    # A few dollars apart is noise on a cheap card, whatever the ratio.
+    if asking >= sold * ratio and asking - sold >= settings.CROSSCHECK_MIN_GAP:
+        quote["confidence"] = CONFIDENCE_LOW
+        quote["needs_review"] = True
+        quote["review_reasons"] = list(quote.get("review_reasons") or []) + [
+            "{} live listing(s) ask a median ${:,.2f}, {:.0f}x the ${:,.2f} sold price - "
+            "the sold comps may be for a different version".format(
+                summary["count"], summary["median"], asking / sold, sold)]
+    return quote
 
 
 def _note_damage(quote: Dict[str, Any], flaws) -> Dict[str, Any]:

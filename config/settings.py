@@ -105,6 +105,23 @@ MIN_OFFER_ABSOLUTE = float(os.getenv("MIN_OFFER_ABSOLUTE", "0.99"))
 # sales, "exclude" ignores them, "prefer" uses them alone when there are enough.
 SOLDCOMPS_OFFER_MODE = os.getenv("SOLDCOMPS_OFFER_MODE", "include").strip().lower()
 
+# --- price safety checks ------------------------------------------------------
+# A sold price is held for review when live listings of the exact same search ask this
+# many times more (after ASK_TO_SOLD_FACTOR) - the sold comps may be for another
+# version of the card. 0 turns the check off.
+CROSSCHECK_ASK_RATIO = float(os.getenv("CROSSCHECK_ASK_RATIO", "3"))
+# ...and only when the gap is at least this many dollars, so $1 vs $3 cards don't trip it.
+CROSSCHECK_MIN_GAP = float(os.getenv("CROSSCHECK_MIN_GAP", "10"))
+
+# --- auto-publish ---------------------------------------------------------------
+# On: a scanned card goes live on eBay the moment it is identified, with no click, but
+# ONLY when its price comes from real sold comps, nothing about its identity or price
+# is flagged, it shows no sign of a premium version (serial number, auto, patch, graded,
+# 1/1, SSP...), and it is priced under AUTO_PUBLISH_MAX. Everything else waits as a
+# draft for you. The sidebar toggle can switch it off for a session.
+AUTO_PUBLISH = os.getenv("AUTO_PUBLISH", "1").strip().lower() in ("1", "true", "yes", "on")
+AUTO_PUBLISH_MAX = float(os.getenv("AUTO_PUBLISH_MAX", "100"))
+
 # --- auctions ----------------------------------------------------------------
 # New drafts priced under this go up as auctions instead of Buy It Now. 0 turns it off.
 AUCTION_UNDER = float(os.getenv("AUCTION_UNDER", "50"))
@@ -178,3 +195,21 @@ def missing_required() -> list:
         "CLOUDINARY_UPLOAD_PRESET": CLOUDINARY_UPLOAD_PRESET,
     }
     return [key for key, value in required.items() if not value]
+
+
+# --- daily markdowns (Markdowns page, tools/build_markdowns.py) ------------------
+# A fixed-price listing unsold this many days at its current price is offered a cut.
+MARKDOWN_STALE_DAYS = int(os.getenv("MARKDOWN_STALE_DAYS", "14"))
+# The most one markdown takes off a listing. With the cooldown below, that is at most
+# this much per week.
+MARKDOWN_MAX_CUT_PCT = float(os.getenv("MARKDOWN_MAX_CUT_PCT", "10"))
+# Never cut below this share of the card's sold-comp value (or of the current price
+# when there is no sold-comp value). $0.99 is the hard minimum either way.
+MARKDOWN_FLOOR_RATIO = float(os.getenv("MARKDOWN_FLOOR_RATIO", "0.80"))
+# A listing repriced more recently than this is left alone.
+MARKDOWN_COOLDOWN_DAYS = float(os.getenv("MARKDOWN_COOLDOWN_DAYS", "7"))
+# Listings priced at or above this are listed but left unticked.
+MARKDOWN_REVIEW_FROM = float(os.getenv("MARKDOWN_REVIEW_FROM", "100"))
+# Cached sold-comps.com results this old still count as a sold-comp value for the floor.
+# The daily plan never spends the monthly request quota; it only reads the cache.
+MARKDOWN_COMP_MAX_AGE_DAYS = int(os.getenv("MARKDOWN_COMP_MAX_AGE_DAYS", "60"))

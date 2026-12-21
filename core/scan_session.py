@@ -17,10 +17,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from config import settings
-from core.batch_processor import ROUTE_COLLX, create_ebay_draft, process_scanned_card
+from core.batch_processor import (ROUTE_COLLX, auto_publish_holds, create_ebay_draft,
+                                  process_scanned_card)
 from core.scan_ledger import lookup as ledger_lookup, record as ledger_record
 from core.scan_watcher import FolderWatcher
 from core.scanned_image import ScannedImage
+from services.ebay_auction import publish_offer
+from services.parallel_refs import learn_from_published
 
 STATUS_PROCESSING = "processing"
 STATUS_DRAFT = "draft"
@@ -30,6 +33,43 @@ STATUS_ERROR = "error"
 STATUS_COLLX = "collx"
 # In a Card Dealer Pro export file; CDP imports it and sends it to CollX.
 STATUS_EXPORTED = "exported"
+
+# What happens to a published card's scan files (the UI's "scan files" setting).
+RETIRE_ARCHIVE = "archive"   # moved to a 'published' subfolder
+RETIRE_DELETE = "delete"
+RETIRE_KEEP = "keep"
+
+
+def retire_files(paths, mode: str):
+    """Move (or delete) published scans out of the watch folder. Returns (count, problems).
+
+    Archiving is the default because the originals are the only full-resolution copy
+    left once a card is listed.
+    """
+    if mode == RETIRE_KEEP:
+        return 0, ""
+    moved, problems = 0, []
+    for path_value in paths:
+        if not path_value:
+            continue
+        source = Path(path_value)
+        if not source.exists():
+            continue
+        try:
+            if mode == RETIRE_DELETE:
+                source.unlink()
+            else:
+                archive = source.parent / "published"
+                archive.mkdir(parents=True, exist_ok=True)
+                target = archive / source.name
+                if target.exists():
+                    target = archive / "{}_{}{}".format(
+                        source.stem, int(time.time() * 1000), source.suffix)
+                source.replace(target)
+            moved += 1
+        except OSError as exc:
+            problems.append("{}: {}".format(source.name, exc))
+    return moved, "; ".join(problems[:3])
 
 
 class ScanSession:
@@ -58,6 +98,10 @@ class ScanSession:
         self.paused_for_cap = False
         self.skipped_duplicates = 0
         self.version = 0
+        # Auto-publish: confident cards go live the moment they are identified. The UI
+        # keeps these two in step with its sidebar controls.
+        self.auto_publish = settings.AUTO_PUBLISH
+        self.retire_mode = RETIRE_ARCHIVE
         self._restore()
 
     # ------------------------------------------------------------------ helpers
@@ -323,6 +367,9 @@ class ScanSession:
                 " - under ${:.0f}, to the CollX pile".format(settings.COLLX_UNDER)
                 if result["status"] == STATUS_COLLX else ""))
 
+            if result["status"] == STATUS_DRAFT:
+                self._maybe_auto_publish(card_id)
+
         except Exception as exc:
             self.update_card(
                 card_id,
@@ -336,6 +383,50 @@ class ScanSession:
             with self._lock:
                 self.active_jobs = max(0, self.active_jobs - 1)
                 self._bump()
+
+    def _maybe_auto_publish(self, card_id: str) -> None:
+        """Publish a freshly drafted card straight to eBay when every check agrees.
+
+        A held card stays a draft with its reasons in `auto_hold`, so the review screen
+        can say exactly why it is waiting. A failed publish is a hold too, never an error:
+        the draft is intact and can be published by hand.
+        """
+        card = self.get_card(card_id) or {}
+        holds = auto_publish_holds(card)
+        if not self.auto_publish:
+            holds = ["auto-publish is off"] + holds
+        if holds:
+            self.update_card(card_id, auto_hold=holds)
+            return
+
+        try:
+            response = publish_offer(card["offer_id"])
+            listing_id = response.get("listingId", "")
+            if not listing_id:
+                errors = response.get("errors") or response
+                raise RuntimeError(str(errors)[:300])
+        except Exception as exc:
+            self.update_card(card_id, auto_hold=["auto-publish failed: {}".format(exc)])
+            self._log("Auto-publish failed for {}: {}".format(card.get("title", card_id), exc))
+            return
+
+        self.update_card(card_id, status=STATUS_PUBLISHED, auto_published=True,
+                         auto_hold=[], listing_id=listing_id,
+                         listing_url="https://www.ebay.com/itm/{}".format(listing_id),
+                         published_at=time.time())
+        self._log("Auto-published {} at ${:,.2f}".format(
+            card.get("title", card_id), float(card.get("price") or 0)))
+
+        try:
+            learn_from_published(card.get("title", ""), card.get("card_data") or {},
+                                 card.get("front_path", ""), card.get("front_rotation", 0),
+                                 source=card.get("sku", ""))
+        except Exception:
+            pass   # a parallel example is a bonus; it must never undo a publish
+        _, problems = retire_files([card.get("front_path"), card.get("back_path")],
+                                   self.retire_mode)
+        if problems:
+            self._log("Could not clear scans: {}".format(problems))
 
     def rotate_card_image(self, card_id: str, side: str, degrees: int) -> int:
         """Turn one side of a card by `degrees` clockwise and re-cut its preview.

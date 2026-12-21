@@ -30,7 +30,11 @@ from core.scan_session import (
     STATUS_EXPORTED,
     STATUS_PROCESSING,
     STATUS_PUBLISHED,
+    RETIRE_ARCHIVE,
+    RETIRE_DELETE,
+    RETIRE_KEEP,
     ScanSession,
+    retire_files,
 )
 from services.cdp_export import read_template, write_export
 from services.ebay_auction import net_after_fees, recommend_start_price
@@ -213,6 +217,16 @@ with st.sidebar:
 
     st.toggle("Auto-refresh while scanning", value=True, key="auto_refresh")
 
+    if "auto_publish_toggle" not in st.session_state:
+        st.session_state["auto_publish_toggle"] = session.auto_publish
+    session.auto_publish = st.toggle(
+        "Auto-publish confident cards", key="auto_publish_toggle",
+        help="A card goes live on eBay the moment it is identified, only when its price "
+             "comes from real sold comps, nothing is flagged, it shows no sign of a "
+             "premium version (serial number, auto, patch, graded, 1/1, SSP) and it is "
+             "under ${:,.0f}. Every other card waits here as a draft with the reason it "
+             "was held.".format(settings.AUTO_PUBLISH_MAX))
+
     if session.is_scanning:
         st.success("Watching for scans")
     else:
@@ -229,6 +243,9 @@ with st.sidebar:
              "moves them to a 'published' subfolder; the originals are the only "
              "full-resolution copies you have left once a card is listed.",
     )
+    # Auto-published cards are cleared by the background worker, the same way.
+    session.retire_mode = {SCAN_DELETE: RETIRE_DELETE, SCAN_KEEP: RETIRE_KEEP}.get(
+        st.session_state.get("scan_mode"), RETIRE_ARCHIVE)
 
     # The folder listing is disk I/O, so it only runs when the control is opened
     # rather than on every interaction with the page.
@@ -485,6 +502,10 @@ def render_card_details(card_id: str) -> None:
     review_badge = ""
     if card.get("needs_review") and status == STATUS_DRAFT:
         review_badge = '<span class="badge badge-review">NEEDS PRICE REVIEW</span> &nbsp; '
+    if card.get("auto_hold") and status == STATUS_DRAFT:
+        review_badge += '<span class="badge badge-review">HELD FOR YOU</span> &nbsp; '
+    if card.get("auto_published") and status == STATUS_PUBLISHED:
+        review_badge += '<span class="badge badge-published">AUTO</span> &nbsp; '
     if status == STATUS_DRAFT and st.session_state.get("format_" + card_id, (
             FORMAT_AUCTION if card.get("listing_format") == "AUCTION" else FORMAT_FIXED)) == FORMAT_AUCTION:
         review_badge += '<span class="badge badge-review">AUCTION</span> &nbsp; '
@@ -593,6 +614,12 @@ def render_card_details(card_id: str) -> None:
 
     for warning in card.get("title_warnings") or []:
         st.warning("Check the title: " + warning)
+
+    if card.get("value_signals"):
+        st.warning("Possible hit - confirm the serial/auto/grade and that the comps are for "
+                   "this exact version: " + "; ".join(card["value_signals"]))
+    if card.get("auto_hold") and card.get("status") == STATUS_DRAFT:
+        st.info("Not auto-published: " + "; ".join(card["auto_hold"]))
 
     if card.get("needs_review") or price_data.get("needs_review"):
         reasons = price_data.get("review_reasons") or card.get("review_reasons") or []
@@ -713,7 +740,12 @@ if cards:
                 if status == STATUS_DRAFT and card.get("offer_id"):
                     st.checkbox("Publish this listing", key="select_" + card_id)
                 elif status == STATUS_PUBLISHED:
-                    st.success("Published.")
+                    if card.get("listing_url"):
+                        st.success("Published{}: {}".format(
+                            " automatically" if card.get("auto_published") else "",
+                            card["listing_url"]))
+                    else:
+                        st.success("Published.")
 
 
 def collect_publish_item(card):
@@ -774,43 +806,10 @@ def learn_parallels(items):
 
 
 def retire_scans(items, mode: str):
-    """Clear published scans out of the watch folder so the next stack starts clean.
-
-    Archiving is the default because the originals are the only full-resolution copy
-    left once a card is listed.
-    """
-    if mode == SCAN_KEEP:
-        return 0, ""
-
-    moved = 0
-    problems = []
-
-    for item in items:
-        for path_value in (item.get("front_path"), item.get("back_path")):
-            if not path_value:
-                continue
-
-            source = Path(path_value)
-            if not source.exists():
-                continue
-
-            try:
-                if mode == SCAN_DELETE:
-                    source.unlink()
-                else:
-                    archive = source.parent / "published"
-                    archive.mkdir(parents=True, exist_ok=True)
-                    target = archive / source.name
-                    if target.exists():
-                        target = archive / "{}_{}{}".format(
-                            source.stem, int(time.time() * 1000), source.suffix
-                        )
-                    source.replace(target)
-                moved += 1
-            except OSError as exc:
-                problems.append("{}: {}".format(source.name, exc))
-
-    return moved, "; ".join(problems[:3])
+    """Clear published scans out of the watch folder so the next stack starts clean."""
+    retire_mode = {SCAN_DELETE: RETIRE_DELETE, SCAN_KEEP: RETIRE_KEEP}.get(mode, RETIRE_ARCHIVE)
+    paths = [p for item in items for p in (item.get("front_path"), item.get("back_path"))]
+    return retire_files(paths, retire_mode)
 
 
 def publish_items(items, scan_mode: str):
@@ -1019,6 +1018,15 @@ selected_cards = [
     if st.session_state.get("select_" + card["id"], False)
 ]
 
+auto_published = [c for c in cards
+                  if c.get("auto_published") and c.get("status") == STATUS_PUBLISHED]
+if auto_published:
+    with st.expander("Auto-published this session ({}, ${:,.2f} listed)".format(
+            len(auto_published), sum(float(c.get("price") or 0) for c in auto_published))):
+        st.caption("Discord eBay view rows - copy/paste:")
+        st.code("\n".join("$ebay view {} 200".format(c["listing_url"])
+                          for c in auto_published if c.get("listing_url")))
+
 if ready_to_publish:
     st.divider()
     st.subheader("Publish")
@@ -1040,10 +1048,16 @@ if ready_to_publish:
     ):
         publish_items([collect_publish_item(c) for c in selected_cards], scan_mode)
 
-    # Flagged prices are held back from the bulk path: the point of the flag is that
-    # nobody has looked at that number yet.
-    confident = [c for c in ready_to_publish if not c.get("needs_review")]
-    flagged = [c for c in ready_to_publish if c.get("needs_review")]
+    # Flagged prices, possible hits (serial, auto, graded...), title warnings and cards
+    # over the review line are held back from the bulk path: the point of each is that
+    # a human has to look at that card before it sells.
+    def must_look(card):
+        return bool(card.get("needs_review") or card.get("value_signals")
+                    or card.get("title_warnings")
+                    or float(card.get("price") or 0) >= settings.AUTO_PUBLISH_MAX)
+
+    confident = [c for c in ready_to_publish if not must_look(c)]
+    flagged = [c for c in ready_to_publish if must_look(c)]
 
     if publish_cols[1].button(
         "Publish ALL confident ({})".format(len(confident)),
@@ -1053,9 +1067,10 @@ if ready_to_publish:
 
     if flagged:
         publish_cols[2].caption(
-            "Publish ALL skips {} card(s) marked NEEDS PRICE REVIEW. Tick those "
-            "individually once you have checked the price, then use Publish selected."
-            .format(len(flagged))
+            "Publish ALL skips {} card(s) that need your eyes (price review, possible "
+            "hit, title warning, or ${:,.0f}+). Tick those individually once you have "
+            "checked them, then use Publish selected."
+            .format(len(flagged), settings.AUTO_PUBLISH_MAX)
         )
     else:
         publish_cols[2].caption(
