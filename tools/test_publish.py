@@ -135,8 +135,8 @@ def main():
 
     print("\n1. Publishing a selected listing does not throw")
     at = start_session(inbox, pairs=3)
-    check("three cards ready", len([c for c in at.caption if "SKU" in str(c.value)]) == 3,
-          len([c for c in at.caption if "SKU" in str(c.value)]))
+    drafts = sum(str(m.value).count('cf-pill accent">Draft<') for m in at.markdown)
+    check("three cards ready", drafts == 3, drafts)
 
     boxes = [c for c in at.checkbox if "Publish this listing" in str(c.label)]
     check("publish checkboxes present", len(boxes) == 3, len(boxes))
@@ -160,7 +160,8 @@ def main():
     check("listing URL row produced", "ebay.com/itm/" in url_rows, url_rows[:80])
 
     at.run()  # the card list renders above the publish block, so status lands next pass
-    check("card now shows as published", "Published." in body_text(at))
+    check("card now shows as published",
+          'Live on eBay</div><div class="cf-stat-value">1<' in body_text(at))
     # The live_sync redraw used to wipe these within two seconds of publishing.
     check("summary survives the redraw",
           any("Published all 1" in str(s.value) for s in at.success),
@@ -205,11 +206,11 @@ def main():
     at3 = AppTest.from_file(APP, default_timeout=90)
     at3.run()
     at3.sidebar.text_input[0].set_value(str(inbox3)).run()
-    confirm = [c for c in at3.sidebar.checkbox if "empty the scan folder" in str(c.label).lower()]
+    confirm = [c for c in at3.sidebar.checkbox if "empty the scanner folder" in str(c.label).lower()]
     check("clear-folder confirmation present", len(confirm) == 1,
           [str(c.label) for c in at3.sidebar.checkbox])
     confirm[0].check().run()
-    clear = [b for b in at3.sidebar.button if "empty scan folder" in str(b.label).lower()]
+    clear = [b for b in at3.sidebar.button if "scan file(s)" in str(b.label).lower()]
     check("clear-folder button present", len(clear) == 1,
           [str(b.label) for b in at3.sidebar.button])
     clear[0].click().run()

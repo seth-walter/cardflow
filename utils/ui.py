@@ -224,7 +224,8 @@ def stats(items: Sequence[Tuple[str, object]], helps: Optional[Sequence[str]] = 
                      '<div class="cf-stat-value">{}</div></div>'.format(
                          ' title="{}"'.format(html.escape(tip, quote=True)) if tip else "",
                          html.escape(str(label)), html.escape(str(value))))
-    st.markdown('<div class="cf-stats">{}</div>'.format("".join(tiles)),
+    # &#36; instead of "$": two dollar signs anywhere in the grid would pair up as math.
+    st.markdown('<div class="cf-stats">{}</div>'.format("".join(tiles)).replace("$", "&#36;"),
                 unsafe_allow_html=True)
 
 

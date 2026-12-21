@@ -228,7 +228,7 @@ def test_app():
     at.run()
     check("app ran without exceptions", not at.exception, at.exception)
     text = "\n".join(str(m.value) for m in list(at.markdown) + list(at.caption))
-    check("COLLX PILE badge shown", "COLLX PILE" in text)
+    check("CollX pile badge shown", ">CollX pile<" in text)
     export = [b for b in at.button if b.label.startswith("Export 1 card")]
     check("export button shown", bool(export), [b.label for b in at.button])
     check("move to eBay button shown", any(b.label == "Move to eBay" for b in at.button))
