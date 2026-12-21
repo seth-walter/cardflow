@@ -18,22 +18,20 @@ from services.ebay_auction import (
     DEFAULT_DURATION, DURATIONS, convert_to_auction, net_after_fees, recommend_start_price,
 )
 from services.ebay_listings import fetch_active_listings, is_auction
+from utils import ui
 
-st.set_page_config(page_title="CardFlow - Promote", page_icon="megaphone", layout="wide")
+ui.setup_page("Promote", "📣",
+              "An unsold card means nobody is seeing it, or the people seeing it think it "
+              "costs too much. Promotion fixes the first and makes the second worse.")
 
 SELLER_HUB_PROMOTIONS = "https://www.ebay.com/sh/mkt/ad-rate-strategy"
 
 BADGES = {
-    ACTION_PROMOTE: ("#1f6f9c", "rgba(45,156,219,0.18)", "PROMOTE"),
-    ACTION_PRICE: ("#9a7d0a", "rgba(241,196,15,0.20)", "REPRICE FIRST"),
-    ACTION_RETHINK: ("#c0392b", "rgba(235,87,87,0.18)", "RETHINK"),
-    ACTION_WAIT: ("#777", "rgba(120,120,120,0.18)", "WAIT"),
+    ACTION_PROMOTE: ("Promote", "info"),
+    ACTION_PRICE: ("Reprice first", "warn"),
+    ACTION_RETHINK: ("Rethink", "bad"),
+    ACTION_WAIT: ("Wait", "muted"),
 }
-
-st.title("Promote")
-st.caption("A card that has not sold is telling you one of two things: nobody is seeing "
-           "it, or the people seeing it think it costs too much. Promotion fixes the "
-           "first and makes the second worse.")
 
 state = st.session_state
 state.setdefault("promote_listings", [])
@@ -57,7 +55,7 @@ def load_ads() -> None:
     try:
         state["promote_ads"] = marketing.current_ads()
     except Exception as exc:
-        st.warning("Could not read your promoted listings: {}".format(exc))
+        st.warning(ui.md("Could not read your promoted listings: {}".format(exc)))
 
 
 def promote(rows_and_rates) -> None:
@@ -76,12 +74,42 @@ def promote(rows_and_rates) -> None:
         else:
             note(row, "error", "Not promoted: " + result["error"])
 
-with st.sidebar:
-    st.header("Load")
-    max_listings = st.number_input("Live listings to load", 10, 1000, 100, step=10)
-    workers = st.slider("Parallel workers", 1, 10, 6)
 
-    if st.button("Load live listings", type="primary", use_container_width=True):
+with st.sidebar:
+    # The load button sits at the top but is drawn last, once its settings are read.
+    actions = st.container()
+
+    ui.side_label("What to show")
+    min_days = st.slider(
+        "Unsold for at least (days)", 0, 180, 30, step=5,
+        help="Only lists cards that have been live this long without selling.")
+    only_actionable = st.checkbox(
+        "Hide listings to leave alone", value=True,
+        help="Hides cards marked 'Wait': too new or too cheap for an ad to be worth it.")
+
+    ui.side_label("Promoted Listings")
+    if can_promote:
+        st.caption("{} listing(s) promoted by CardFlow, in the '{}' campaign. You pay the "
+                   "ad rate only when a buyer clicks the ad and buys within 30 days; the "
+                   "campaign is also in Seller Hub.".format(
+                       len(state["promote_ads"]), marketing.CAMPAIGN_NAME))
+    else:
+        st.warning("Promoting from here needs eBay's marketing permission. Run "
+                   "`python tools/ebay_consent.py` once, approve it, then restart CardFlow.")
+
+    with st.expander("Advanced"):
+        max_listings = st.number_input(
+            "Live listings to load", 10, 1000, 100, step=10,
+            help="How many live listings to read from eBay. Raise it if you have more.")
+        workers = st.slider(
+            "Parallel requests", 1, 10, 6,
+            help="How many listings are read and priced at once. Lower it if eBay starts "
+                 "returning rate-limit errors.")
+
+with actions:
+    if st.button("Load live listings", type="primary", use_container_width=True,
+                 help="Reads your live eBay listings and current ads. Read-only: nothing "
+                      "on eBay changes."):
         bar = st.progress(0.0, text="Reading listings...")
         try:
             state["promote_listings"] = fetch_active_listings(
@@ -94,30 +122,14 @@ with st.sidebar:
             state["promote_notes"] = {}
             state["promote_converted"] = set()
         except Exception as exc:
-            st.error("Could not load listings: {}".format(exc))
+            st.error(ui.md("Could not load listings: {}".format(exc)))
         bar.empty()
         if can_promote:
             load_ads()
 
-    st.divider()
-    st.header("Promoted Listings")
-    if can_promote:
-        st.caption("Ads go in a campaign named '{}', cost-per-sale: the rate is charged "
-                   "only when a buyer clicks the ad and buys within 30 days."
-                   .format(marketing.CAMPAIGN_NAME))
-        st.caption("{} listing(s) promoted by CardFlow.".format(len(state["promote_ads"])))
-    else:
-        st.warning("Promoting from here needs eBay's marketing permission. Run "
-                   "`python tools/ebay_consent.py` once, approve it, then restart CardFlow.")
-
-    st.divider()
-    st.header("Filter")
-    min_days = st.slider("Unsold for at least (days)", 0, 180, 30, step=5)
-    only_actionable = st.checkbox("Hide 'wait' listings", value=True)
-
 if not state["promote_listings"]:
-    st.info("Press **Load live listings** to begin. Nothing is changed on eBay from "
-            "this page - it only tells you where to look.")
+    ui.empty_state("No listings loaded",
+                   "Press Load live listings in the sidebar. Loading changes nothing on eBay.")
     st.stop()
 
 rows = stale_listings(state["promote_listings"], min_days=min_days,
@@ -129,60 +141,71 @@ if only_actionable:
 counts = {action: len([r for r in rows if r["action"] == action]) for _, action in
           [(0, ACTION_PROMOTE), (1, ACTION_PRICE), (2, ACTION_RETHINK)]}
 
-summary = st.columns(4)
-summary[0].metric("Listings loaded", len(state["promote_listings"]))
-summary[1].metric("Worth promoting", counts[ACTION_PROMOTE])
-summary[2].metric("Reprice first", counts[ACTION_PRICE])
-summary[3].metric("Long unsold", counts[ACTION_RETHINK])
-
-st.caption(
-    "Ad rates below are a ladder against how long a card has sat. eBay shows its own "
-    "suggested rate per category when you set a campaign up - prefer that number."
+ui.stats(
+    [("Loaded", len(state["promote_listings"])), ("Promote", counts[ACTION_PROMOTE]),
+     ("Reprice", counts[ACTION_PRICE]), ("Rethink", counts[ACTION_RETHINK])],
+    helps=["Live listings read from eBay.",
+           "Fairly priced but not being seen: an ad should help.",
+           "Priced above what the comps say. Cut the price before paying for an ad.",
+           "Unsold for a long time. Consider an auction or a different approach."],
 )
+
+if state["promote_listings"] and not state["promote_priced"]:
+    with st.container(border=True):
+        check_cols = st.columns([3, 2])
+        check_cols[0].markdown(
+            "**Check prices first for better advice.** A card priced well above its sold "
+            "median needs a price cut, not an ad.")
+        if check_cols[1].button("Check prices for these {} listing(s)".format(len(rows)),
+                                use_container_width=True,
+                                help="Looks up sold comps for each listing. Read-only."):
+            bar = st.progress(0.0, text="Pricing...")
+            priced = suggest_for_listings(
+                rows, workers=workers,
+                on_progress=lambda done, total: bar.progress(done / max(total, 1)))
+            state["promote_priced"] = {
+                (row.get("offer_id") or row.get("listing_id") or ""): row.get("price_data") or {}
+                for row in priced
+            }
+            bar.empty()
+            st.rerun()
 
 suggested = [row for row in rows if row["action"] == ACTION_PROMOTE and row.get("listing_id")
              and str(row["listing_id"]) not in state["promote_ads"]
              and row_key(row) not in state["promote_converted"]]
 if can_promote and suggested:
-    bulk_cols = st.columns([3, 2])
-    confirm_bulk = bulk_cols[0].checkbox(
-        "Promote all {} 'worth promoting' listing(s) at their suggested rates "
-        "(about ${:,.2f} in fees if every one sells through an ad)".format(
-            len(suggested), sum((r["price"] or 0) * r["ad_rate"] / 100 for r in suggested)))
-    if bulk_cols[1].button("Promote {} listing(s)".format(len(suggested)), type="primary",
-                           disabled=not confirm_bulk, use_container_width=True):
-        with st.spinner("Promoting..."):
-            promote([(row, row["ad_rate"]) for row in suggested])
-        st.rerun()
+    with st.container(border=True):
+        bulk_cols = st.columns([3, 2])
+        confirm_bulk = bulk_cols[0].checkbox(
+            "Promote all {} 'worth promoting' listing(s) at their suggested rates "
+            "(about {} in fees if every one sells through an ad)".format(
+                len(suggested),
+                ui.money(sum((r["price"] or 0) * r["ad_rate"] / 100 for r in suggested))))
+        if bulk_cols[1].button("Promote {} listing(s)".format(len(suggested)), type="primary",
+                               disabled=not confirm_bulk, use_container_width=True):
+            with st.spinner("Promoting..."):
+                promote([(row, row["ad_rate"]) for row in suggested])
+            st.rerun()
 
-if state["promote_listings"] and not state["promote_priced"]:
-    st.info("Suggestions improve if the comps are known: a card priced well above its "
-            "sold median needs a price cut, not an ad.")
-    if st.button("Check prices for these {} listing(s)".format(len(rows))):
-        bar = st.progress(0.0, text="Pricing...")
-        priced = suggest_for_listings(
-            rows, workers=workers,
-            on_progress=lambda done, total: bar.progress(done / max(total, 1)))
-        state["promote_priced"] = {
-            (row.get("offer_id") or row.get("listing_id") or ""): row.get("price_data") or {}
-            for row in priced
-        }
-        bar.empty()
-        st.rerun()
-
-st.divider()
-
-page_size = st.selectbox("Rows per page", [10, 25, 50], index=0)
+controls = st.columns([1, 1, 4])
+page_size = controls[0].selectbox("Per page", [10, 25, 50], index=0)
 total_pages = max(1, (len(rows) + page_size - 1) // page_size)
-page = st.number_input("Page", 1, total_pages, 1, step=1)
+page = controls[1].number_input("Page", 1, total_pages, 1, step=1)
 start = (page - 1) * page_size
 visible = rows[start:start + page_size]
 
-st.caption("Showing {}-{} of {} listing(s), longest unsold first."
-           .format(start + 1, start + len(visible), len(rows)))
+if not rows:
+    ui.empty_state("Nothing to act on",
+                   "No listing has sat unsold for {}+ days. Lower the slider in the sidebar "
+                   "to see newer ones.".format(min_days))
+else:
+    controls[2].markdown(
+        "<div class='cf-muted' style='padding-top:2.1rem;font-size:0.85rem'>Showing {}-{} "
+        "of {}, longest unsold first.</div>".format(start + 1, start + len(visible), len(rows)),
+        unsafe_allow_html=True)
 
 for row in visible:
-    colour, background, label = BADGES.get(row["action"], BADGES[ACTION_WAIT])
+    label, kind = BADGES.get(row["action"], BADGES[ACTION_WAIT])
 
     with st.container(border=True):
         image_col, detail_col, action_col = st.columns([1, 4, 2])
@@ -193,16 +216,13 @@ for row in visible:
 
         with detail_col:
             st.markdown(
-                "**{}**<br>"
-                '<span style="background:{};color:{};padding:1px 8px;border-radius:999px;'
-                'font-size:0.72rem;font-weight:700">{}</span> &nbsp; '
-                "<span style='color:#888;font-size:0.8rem'>{} days listed &middot; "
-                "{} watcher(s)</span>".format(
-                    row["title"][:88], background, colour, label,
+                "**{}**<br>{} &nbsp;<span class='cf-muted' style='font-size:0.8rem'>"
+                "{} days listed &middot; {} watcher(s)</span>".format(
+                    ui.md(row["title"][:88]), ui.pill(label, kind),
                     row["days_listed"], row["watchers"]),
                 unsafe_allow_html=True,
             )
-            st.caption(row["reason"])
+            st.caption(ui.md(row["reason"]))
 
             links = build_comp_links(row.get("card_data") or {})
             if links:
@@ -217,9 +237,10 @@ for row in visible:
 
         with action_col:
             st.metric("Price", "${:,.2f}".format(row["price"] or 0))
-            if row["ad_rate"]:
-                st.metric("Suggested ad rate", "{:.0f}%".format(row["ad_rate"]),
-                          "${:,.2f} per sale".format((row["price"] or 0) * row["ad_rate"] / 100))
+            # Where the ad-rate box is shown, its own caption already says this.
+            if row["ad_rate"] and (converted or not can_promote or not listing_id):
+                st.caption("Suggested ad rate {:.0f}% ({} per sale)".format(
+                    row["ad_rate"], ui.money((row["price"] or 0) * row["ad_rate"] / 100)))
 
             if row.get("view_url"):
                 st.link_button("View listing", row["view_url"], use_container_width=True)
@@ -233,13 +254,17 @@ for row in visible:
                 st.caption("No live listing id, so it cannot be promoted.")
             else:
                 if promoted_rate is not None:
-                    st.success("Promoted at {:.1f}%".format(promoted_rate))
+                    st.markdown(ui.pill("Promoted at {:.1f}%".format(promoted_rate), "ok"),
+                                unsafe_allow_html=True)
                 rate = st.number_input(
-                    "Ad rate %", min_value=marketing.MIN_AD_RATE, max_value=marketing.MAX_AD_RATE,
+                    "Ad rate (%)", min_value=marketing.MIN_AD_RATE, max_value=marketing.MAX_AD_RATE,
                     step=0.5, key="rate_" + key,
-                    value=float(promoted_rate or row["ad_rate"] or 5.0))
-                st.caption("${:,.2f} if it sells through an ad".format(
-                    (row["price"] or 0) * rate / 100))
+                    value=float(promoted_rate or row["ad_rate"] or 5.0),
+                    help="Share of the sale price eBay charges when a buyer clicks the ad and "
+                         "buys. The default climbs the longer a card has sat; eBay's own "
+                         "suggested rate for the category (shown in Seller Hub) is a better guide.")
+                st.caption("{} if it sells through an ad".format(
+                    ui.money((row["price"] or 0) * rate / 100)))
                 if st.button("Update rate" if promoted_rate is not None else "Promote",
                              key="promote_" + key, use_container_width=True,
                              type="secondary" if promoted_rate is not None else "primary"):
@@ -261,7 +286,7 @@ for row in visible:
 
         kind, message = state["promote_notes"].get(key, ("", ""))
         if message:
-            getattr(st, kind if kind in ("success", "error", "warning") else "info")(message)
+            getattr(st, kind if kind in ("success", "error", "warning") else "info")(ui.md(message))
 
         # Converting only works for listings CardFlow made: a Seller Hub listing has no
         # Inventory API offer to withdraw and rebuild from.
@@ -269,8 +294,8 @@ for row in visible:
             with st.expander("Convert to auction"):
                 advice = recommend_start_price(
                     state["promote_priced"].get(key) or {}, row["price"] or 0)
-                st.caption("Suggested opening bid ${:,.2f}: {}".format(
-                    advice["start_price"], advice["reason"]))
+                st.caption("Suggested opening bid {}: {}".format(
+                    ui.money(advice["start_price"]), ui.md(advice["reason"])))
                 auction_cols = st.columns(3)
                 start_price = auction_cols[0].number_input(
                     "Starting bid", min_value=0.99, step=0.50,
@@ -281,11 +306,12 @@ for row in visible:
                 auction_cols[2].metric("You net at the opening bid",
                                        "${:,.2f}".format(net_after_fees(float(start_price))))
                 st.warning(
-                    "This ends the ${:,.2f} Buy It Now listing and starts a {}-day auction at "
-                    "${:,.2f}. Its {} watcher(s){} do not carry over, and one bidder means "
+                    "This ends the {} Buy It Now listing and starts a {}-day auction at "
+                    "{}. Its {} watcher(s){} do not carry over, and one bidder means "
                     "the opening bid is the sale price.".format(
-                        row["price"] or 0, duration.replace("DAYS_", ""), start_price,
-                        row["watchers"], " and its promotion" if promoted_rate is not None else ""))
+                        ui.money(row["price"] or 0), duration.replace("DAYS_", ""),
+                        ui.money(start_price), row["watchers"],
+                        " and its promotion" if promoted_rate is not None else ""))
                 if st.checkbox("I understand this ends the live listing", key="confirm_" + key):
                     if st.button("Convert to auction", key="convert_" + key, type="primary"):
                         try:
@@ -305,11 +331,3 @@ for row in visible:
                             # The message says whether the Buy It Now listing was put back up.
                             note(row, "error", str(exc))
                         st.rerun()
-
-st.divider()
-st.caption(
-    "Promoting here uses eBay's general Promoted Listings (cost per sale): you pay the ad "
-    "rate only when a buyer clicks the ad and buys within 30 days. Ads CardFlow places live "
-    "in the '{}' campaign, which you can also see and change in Seller Hub."
-    .format(marketing.CAMPAIGN_NAME)
-)
