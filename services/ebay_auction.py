@@ -91,6 +91,29 @@ def net_after_fees(sale_price: float) -> float:
     return round(sale_price * (1 - settings.EBAY_FEE_RATE) - fixed, 2)
 
 
+def cheap_clear_out(price_data: Dict[str, Any], price) -> bool:
+    """A card we are sure is cheap, even though its comps are too thin to price exactly.
+
+    Thin, scattered or asking-price comps make a price fuzzy, not a card valuable. When
+    the identity is sure and every comp (the high end included) is under the auction
+    line, a $1.99 auction is the right answer: the market sets the price in a week.
+    Never for an unsure identity, a card with no comps at all, or one whose live listings
+    ask far more than its sales (those can be a hit priced as its base card).
+    """
+    price_data = price_data or {}
+    try:
+        value = float(price or 0)
+        high = float(price_data.get("high") or value)
+    except (TypeError, ValueError):
+        return False
+    if price_data.get("identity_doubts") or price_data.get("ask_flagged"):
+        return False
+    if price_data.get("source") == "fallback" or price_data.get("basis") in (None, "none"):
+        return False
+    line = settings.AUCTION_UNDER
+    return line > 0 and 0 < value < line and high < line
+
+
 def choose_listing_format(price_data: Dict[str, Any], price: float,
                           signals=None) -> Dict[str, Any]:
     """Auction or Buy It Now for a new draft, with the opening bid when it is an auction.
@@ -110,13 +133,6 @@ def choose_listing_format(price_data: Dict[str, Any], price: float,
                 "reason": "priced at ${:.2f}, at or above the ${:.0f} auction line".format(
                     value, threshold) if threshold > 0 else "auctions are turned off"}
 
-    if (price_data or {}).get("needs_review"):
-        # An auction sells at whatever the opening bid is when one bidder turns up, so a
-        # price nobody trusts yet - possibly a $1,000 card priced as its $1 base - must
-        # not default to one. Fixed price waits for the seller to look.
-        return {"format": "FIXED_PRICE", "start_price": None,
-                "reason": "price needs review, so not defaulted to auction"}
-
     if signals:
         # A serial number, auto or slab means the comps could be for a cheaper version
         # of this card. A $1.99 opener would sell a misread hit for $1.99, so these wait
@@ -124,7 +140,21 @@ def choose_listing_format(price_data: Dict[str, Any], price: float,
         return {"format": "FIXED_PRICE", "start_price": None,
                 "reason": "{} - not defaulted to auction".format("; ".join(signals))}
 
+    clearing = False
+    if (price_data or {}).get("needs_review"):
+        if not cheap_clear_out(price_data, value):
+            # An auction sells at whatever the opening bid is when one bidder turns up,
+            # so a price nobody trusts yet - possibly a $1,000 card priced as its $1
+            # base - must not default to one. Fixed price waits for the seller to look.
+            return {"format": "FIXED_PRICE", "start_price": None,
+                    "reason": "price needs review, so not defaulted to auction"}
+        clearing = True
+
     recommendation = recommend_start_price(price_data or {}, value)
+    if clearing:
+        recommendation["reason"] = ("comps unclear but every one is under ${:.0f}, so the "
+                                    "auction sets the price; {}".format(
+                                        settings.AUCTION_UNDER, recommendation.get("reason", "")))
     recommendation["format"] = "AUCTION"
     recommendation["duration"] = settings.AUCTION_DURATION
     return recommendation

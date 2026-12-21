@@ -113,6 +113,12 @@ CROSSCHECK_ASK_RATIO = float(os.getenv("CROSSCHECK_ASK_RATIO", "3"))
 # ...and only when the gap is at least this many dollars, so $1 vs $3 cards don't trip it.
 CROSSCHECK_MIN_GAP = float(os.getenv("CROSSCHECK_MIN_GAP", "10"))
 
+# --- photo orientation ---------------------------------------------------------
+# Each scanned side is shown to the vision model turned all four ways and the upright
+# one is used for identification and the listing photos (about 0.1 cent a side).
+# A side it is not sure about holds the card from auto-publishing. 0 = upload as scanned.
+AUTO_ORIENT = os.getenv("AUTO_ORIENT", "1").strip().lower() in ("1", "true", "yes", "on")
+
 # --- auto-publish ---------------------------------------------------------------
 # On: a scanned card goes live on eBay the moment it is identified, with no click, but
 # ONLY when its price comes from real sold comps, nothing about its identity or price

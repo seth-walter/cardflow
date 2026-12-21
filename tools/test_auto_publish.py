@@ -16,7 +16,7 @@ import core.scan_session as scan_session
 import services.price_sources as sources
 import services.pricing_service as pricing
 from core.batch_processor import ROUTE_EBAY, auto_publish_holds
-from services.ebay_auction import choose_listing_format
+from services.ebay_auction import cheap_clear_out, choose_listing_format
 from services.value_signals import value_signals
 
 failures = []
@@ -180,6 +180,76 @@ def main():
     check("failed publish stays a draft", card["status"] == scan_session.STATUS_DRAFT)
     check("failure shown as a hold",
           any("bad photo" in h for h in card.get("auto_hold", [])), card.get("auto_hold"))
+
+    print("\n6. Sure-cheap cards with fuzzy comps go to a $1.99 auction")
+    thin = {"source": "soldcomps", "basis": "sold", "needs_review": True, "count": 2,
+            "high": 14.0, "estimated_price": 9.0}
+    check("thin comps, all cheap: clear out", cheap_clear_out(thin, 9.0))
+    plan = choose_listing_format(thin, 9.0)
+    check("auctioned", plan["format"] == "AUCTION", plan)
+    check("at the $1.99 default", plan["start_price"] == settings.AUCTION_DEFAULT_START, plan)
+    check("reason says why", "unclear" in plan["reason"], plan["reason"])
+    asks_only = dict(thin, basis="ask", source="ebay_active")
+    check("asking-price comps, all cheap: clear out", cheap_clear_out(asks_only, 9.0))
+    for label, data, value in [
+            ("unsure identity", dict(thin, identity_doubts=["parallel unclear"]), 9.0),
+            ("asks far above sales", dict(thin, ask_flagged=True), 9.0),
+            ("no comps at all", dict(thin, source="fallback", basis="none"), 9.99),
+            ("a comp at the auction line", dict(thin, high=settings.AUCTION_UNDER), 9.0),
+            ("priced at the line", dict(thin, high=20.0), settings.AUCTION_UNDER)]:
+        check(label + " is not a clear-out", not cheap_clear_out(data, value))
+        check(label + " stays fixed price",
+              choose_listing_format(data, value)["format"] == "FIXED_PRICE")
+    check("a possible hit never clears out",
+          choose_listing_format(thin, 9.0, signals=["autograph"])["format"] == "FIXED_PRICE")
+    clearing_card = dict(GOOD_CARD, listing_format="AUCTION", price=9.0, price_basis="ask",
+                         needs_review=True, price_confidence="low", price_data=thin)
+    check("a clear-out auction auto-publishes", auto_publish_holds(clearing_card) == [],
+          auto_publish_holds(clearing_card))
+    check("the same card at fixed price waits",
+          auto_publish_holds(dict(clearing_card, listing_format="FIXED_PRICE")) != [])
+
+    print("\n7. Scans are turned upright by picking the upright candidate")
+    from PIL import Image
+    import base64 as b64
+    import io as _io
+    import services.orientation as orientation
+    upright = Image.new("RGB", (250, 350), (250, 250, 250))
+    upright.paste((220, 20, 20), (0, 0, 60, 60))     # marker: top-left when upright
+    sideways = upright.rotate(-90, expand=True)       # fed through turned 90 clockwise
+    path = Path(tempfile.mkdtemp()) / "side.jpg"
+    sideways.save(path, quality=95)
+
+    def pick_marked(content, model=""):
+        images = [c for c in content if c.get("type") == "input_image"]
+        for label, item in zip("ABCD", images):
+            data = b64.b64decode(item["image_url"].split(",", 1)[1])
+            r, g, b = Image.open(_io.BytesIO(data)).convert("RGB").getpixel((5, 5))
+            if r > 150 and g < 100:
+                return '{"upright": "%s", "confidence": "high"}' % label
+        return '{"upright": "Z"}'
+
+    from core.scanned_image import ScannedImage
+    orientation.vision.complete = pick_marked
+    degrees, confidence = orientation.detect_rotation(ScannedImage(str(path)))
+    turned = sideways.rotate(-degrees, expand=True)
+    check("turns the sideways scan upright", degrees == 270, degrees)
+    check("marker back at top-left", turned.getpixel((5, 5))[0] > 150, turned.getpixel((5, 5)))
+    check("confidence passed through", confidence == "high", confidence)
+    orientation.vision.complete = lambda content, model="": '{"upright": "Z"}'
+    check("a nonsense answer leaves it alone",
+          orientation.detect_rotation(ScannedImage(str(path))) == (0, "unchecked"))
+
+    def broken(content, model=""):
+        raise RuntimeError("model down")
+    orientation.vision.complete = broken
+    check("a failed call leaves it alone",
+          orientation.detect_rotation(ScannedImage(str(path))) == (0, "unchecked"))
+    check("an unsure photo holds the card",
+          any("upright" in h for h in auto_publish_holds(
+              dict(GOOD_CARD, orientation={"front": "high", "back": "medium"}))))
+    check("sure photos don't",
+          auto_publish_holds(dict(GOOD_CARD, orientation={"front": "high", "back": "high"})) == [])
 
     print("\n{} failure(s)".format(len(failures)))
     return 1 if failures else 0

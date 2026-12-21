@@ -68,6 +68,9 @@ def get_price_estimate(card_data: Dict[str, Any]) -> Dict[str, Any]:
     if doubts:
         price_data["review_reasons"] = list(price_data.get("review_reasons") or []) + doubts
         price_data["needs_review"] = True
+        # Kept apart from comp doubts: an unsure identity can be a hit read as a base
+        # card, while thin comps on a sure identity only mean the price is fuzzy.
+        price_data["identity_doubts"] = doubts
     return price_data
 
 
@@ -148,6 +151,7 @@ def _cross_check_asks(quote: Dict[str, Any], card_data: Dict[str, Any]) -> Dict[
     if asking >= sold * ratio and asking - sold >= settings.CROSSCHECK_MIN_GAP:
         quote["confidence"] = CONFIDENCE_LOW
         quote["needs_review"] = True
+        quote["ask_flagged"] = True
         quote["review_reasons"] = list(quote.get("review_reasons") or []) + [
             "{} live listing(s) ask a median ${:,.2f}, {:.0f}x the ${:,.2f} sold price - "
             "the sold comps may be for a different version".format(
@@ -183,4 +187,5 @@ def _as_price_data(quote: Dict[str, Any], query: str) -> Dict[str, Any]:
         "detail": quote.get("detail", ""),
         "url": quote.get("url", ""),
         "offers": quote.get("offers") or {},
+        "ask_flagged": bool(quote.get("ask_flagged")),
     }

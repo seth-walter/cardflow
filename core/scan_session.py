@@ -352,6 +352,16 @@ class ScanSession:
                 pass  # a missing preview must not stop identification
 
             result = process_scanned_card(front, back)
+            # Previews were cut before the scan was turned upright; recut the turned ones.
+            for side, image, key in (("front", front, "thumb_path"),
+                                     ("back", back, "back_thumb_path")):
+                rotation = result.get(side + "_rotation") or 0
+                if image is not None and rotation:
+                    try:
+                        result[key] = image.write_thumbnail(self.thumbnail_dir,
+                                                            rotation=rotation)
+                    except Exception:
+                        pass
             result["status"] = (STATUS_COLLX if result.get("route") == ROUTE_COLLX
                                 else STATUS_DRAFT)
             self.update_card(card_id, **result)

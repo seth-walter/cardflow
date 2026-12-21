@@ -63,7 +63,7 @@ class FakeScan:
 def stub_pipeline(price, needs_review=False):
     """Replace every outside call in process_scanned_card; returns the eBay call log."""
     calls = []
-    bp._vision_data_url = lambda f: "data:" + f.name
+    bp._vision_data_url = lambda f, rotation=0: "data:" + f.name
     bp.generate_card_data = lambda *a, **k: json.dumps(CARD_DATA)
     for name in ("enrich_pokemon_card_data", "enrich_sports_card_data", "apply_catalog"):
         setattr(bp, name, lambda data, *a: data)
@@ -77,7 +77,7 @@ def stub_pipeline(price, needs_review=False):
     bp.build_description = lambda data, price_data: "desc"
     bp.get_category_suggestions = lambda query: []
     bp.resolve_category = lambda data, suggestions: ("261328", "Trading Card Singles")
-    bp.upload_card_images = lambda front, back: ["https://img/front.jpg", "https://img/back.jpg"]
+    bp.upload_card_images = lambda front, back, **turns: ["https://img/front.jpg", "https://img/back.jpg"]
     bp.title_warnings = lambda data: []
     bp.create_or_replace_inventory_item = lambda **k: calls.append(("inventory", k["sku"]))
 

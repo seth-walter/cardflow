@@ -37,7 +37,7 @@ from core.scan_session import (
     retire_files,
 )
 from services.cdp_export import read_template, write_export
-from services.ebay_auction import net_after_fees, recommend_start_price
+from services.ebay_auction import cheap_clear_out, net_after_fees, recommend_start_price
 from services.ebay_inventory import create_or_replace_inventory_item
 from services.parallel_refs import learn_from_published
 from services.ebay_offers import (
@@ -784,6 +784,7 @@ def collect_publish_item(card):
         "back_path": card.get("back_path", ""),
         "front_rotation": card.get("front_rotation", 0),
         "back_rotation": card.get("back_rotation", 0),
+        "uploaded_rotations": list(card.get("uploaded_rotations") or [0, 0]),
     }
 
 
@@ -821,7 +822,11 @@ def publish_items(items, scan_mode: str):
     notices.clear("publish")
     current = None   # the card being sent when something raises, for the error report
     try:
-        rotated_items = [i for i in items if i["front_rotation"] or i["back_rotation"]]
+        # Only photos turned since they were uploaded go up again. Scans the pipeline
+        # already turned upright were uploaded that way.
+        rotated_items = [i for i in items
+                         if [i["front_rotation"], i["back_rotation"]]
+                         != list(i.get("uploaded_rotations") or [0, 0])]
         if rotated_items:
             with st.spinner("Re-uploading {} rotated photo set(s)…".format(len(rotated_items))):
                 for item in rotated_items:
@@ -830,7 +835,9 @@ def publish_items(items, scan_mode: str):
                         item["front_path"], item["back_path"],
                         item["front_rotation"], item["back_rotation"],
                     )
-                    session.update_card(item["card_id"], image_urls=item["image_urls"])
+                    item["uploaded_rotations"] = [item["front_rotation"], item["back_rotation"]]
+                    session.update_card(item["card_id"], image_urls=item["image_urls"],
+                                        uploaded_rotations=item["uploaded_rotations"])
 
         with st.spinner("Updating {} listing(s)…".format(len(items))):
             for item in items:
@@ -1052,7 +1059,10 @@ if ready_to_publish:
     # over the review line are held back from the bulk path: the point of each is that
     # a human has to look at that card before it sells.
     def must_look(card):
-        return bool(card.get("needs_review") or card.get("value_signals")
+        # A sure-cheap card with fuzzy comps, still set to auction, needs no exact price.
+        clearing = (st.session_state.get("format_" + card["id"]) == FORMAT_AUCTION
+                    and cheap_clear_out(card.get("price_data"), card.get("price")))
+        return bool((card.get("needs_review") and not clearing) or card.get("value_signals")
                     or card.get("title_warnings")
                     or float(card.get("price") or 0) >= settings.AUTO_PUBLISH_MAX)
 

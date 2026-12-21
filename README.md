@@ -47,7 +47,12 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
 - **Survives restarts.** Your card list is saved to disk. Close the app, reboot, come
   back: drafts and edits are still there. A card that was mid-identification when the
   app closed is flagged so you can retry it.
-- **One-click rotation.** ⟲ / ⟳ buttons fix sideways scans, front and back separately.
+- **Automatic photo orientation.** Each side is shown to the AI turned all four ways and
+  it picks the upright one (30 of 30 real scans right, including horizontal F1 fronts that
+  PaperStream's own auto-rotation turned sideways). The upright photo is what is read and
+  uploaded. A side it isn't sure about holds the card from auto-publishing.
+  `AUTO_ORIENT=0` turns it off.
+- **One-click rotation.** ⟲ / ⟳ buttons still fix any scan, front and back separately.
   The corrected photo is what gets uploaded.
 
 ### AI card identification
@@ -132,6 +137,10 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
   SSP/case-hit, Manga and similar cards are never auto-published, never defaulted to an
   auction, and skipped by Publish ALL. A missed "/5" makes tight, confident comps for the
   base card, so these get a human look whatever the comps say.
+- **Cheap cards with fuzzy comps go to auction.** When comps are thin, scattered or only
+  asking prices, but the card's identity is sure and every comp is under the auction line
+  ($50), it lists as a $1.99 auction and can auto-publish: the bidding sets the price.
+  Unsure identities, cards with no comps, and possible hits still wait for you.
 - **Sold price cross-check.** Every sold-comp price is compared with live eBay listings of
   the same search. If they ask 3x more (and $10+ more), the sold comps are probably for a
   different version and the card is held for review.

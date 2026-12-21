@@ -1,4 +1,5 @@
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
 from config import settings
@@ -6,11 +7,12 @@ from core.image_pairing import uploaded_file_to_data_url
 from core.listing_builder import build_comp_query, build_description, is_tcg_card
 from services.card_aspects import is_non_sport_card
 from core.scanned_image import ScannedImage
-from services.ebay_auction import choose_listing_format
+from services.ebay_auction import cheap_clear_out, choose_listing_format
 from services.ebay_inventory import create_or_replace_inventory_item
 from services.ebay_offers import create_draft_offer, suggested_min_offer
 from services.ebay_taxonomy import get_category_suggestions
 from services.image_service import upload_card_images
+from services.orientation import detect_rotation
 from services.openai_service import build_seo_title, generate_card_data, title_warnings
 from services.onepiece_lookup import enrich_one_piece_card_data
 from services.pokemon_lookup import enrich_pokemon_card_data
@@ -74,11 +76,32 @@ def ensure_card_category(card_data, category_id, category_name):
     return preferred_id, preferred_name
 
 
-def _vision_data_url(image) -> str:
+def _vision_data_url(image, rotation: int = 0) -> str:
     """Scanned images provide a downscaled URL; Streamlit uploads fall back to raw bytes."""
     if hasattr(image, "vision_data_url"):
-        return image.vision_data_url()
+        return image.vision_data_url(rotation)
     return uploaded_file_to_data_url(image)
+
+
+def detect_orientation(front_file, back_file=None) -> Dict[str, Any]:
+    """Turn each scanned side upright before anything reads or uploads it.
+
+    PaperStream's own auto-rotation reads text, so text-heavy backs come out right and
+    art-heavy fronts (horizontal F1 cards especially) come out sideways or upside down.
+    Both sides are checked at once. Streamlit uploads and AUTO_ORIENT=0 are left as they
+    came, with no confidence recorded.
+    """
+    sides = [("front", front_file), ("back", back_file)]
+    sides = [(name, f) for name, f in sides if f is not None and hasattr(f, "_oriented")]
+    found = {"front_rotation": 0, "back_rotation": 0, "orientation": {}}
+    if not settings.AUTO_ORIENT or not sides:
+        return found
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        answers = list(pool.map(lambda side: detect_rotation(side[1]), sides))
+    for (name, _), (degrees, confidence) in zip(sides, answers):
+        found[name + "_rotation"] = degrees
+        found["orientation"][name] = confidence
+    return found
 
 
 def reupload_rotated_images(front_path, back_path, front_rotation: int, back_rotation: int):
@@ -102,12 +125,16 @@ def process_scanned_card(front_file, back_file=None) -> Dict[str, Any]:
     Runs on a background worker thread, so it must never touch Streamlit state.
     `back_file` is optional to support single-sided scans.
     """
-    front_data_url = _vision_data_url(front_file)
-    back_data_url = _vision_data_url(back_file) if back_file else ""
+    turns = detect_orientation(front_file, back_file)
+    front_rotation, back_rotation = turns["front_rotation"], turns["back_rotation"]
+
+    front_data_url = _vision_data_url(front_file, front_rotation)
+    back_data_url = _vision_data_url(back_file, back_rotation) if back_file else ""
 
     # Enlarged close-ups of the front: serials and card codes are too small to read at
     # whole-card scale. Uploads without a scan on disk go without them.
-    front_tiles = front_file.vision_tiles() if hasattr(front_file, "vision_tiles") else None
+    front_tiles = (front_file.vision_tiles(front_rotation)
+                   if hasattr(front_file, "vision_tiles") else None)
 
     raw_card_json = generate_card_data(front_data_url, back_data_url, front_tiles=front_tiles)
     card_data = try_parse_json(raw_card_json)
@@ -144,10 +171,10 @@ def process_scanned_card(front_file, back_file=None) -> Dict[str, Any]:
 
     sku = "card-{}".format(uuid.uuid4().hex[:12])
 
-    # Scans upload exactly as they came off the scanner. Rotation is a human call:
-    # vision models judge card orientation too unreliably to trust with listing photos,
-    # so the UI offers per-image rotate buttons instead.
-    image_urls = upload_card_images(front_file, back_file)
+    # Uploaded the way detect_orientation turned them. The UI's rotate buttons still
+    # correct a wrong call; the card is then re-uploaded from the original scan.
+    image_urls = upload_card_images(front_file, back_file, front_rotation=front_rotation,
+                                    back_rotation=back_rotation)
 
     result = {
         "sku": sku,
@@ -177,6 +204,11 @@ def process_scanned_card(front_file, back_file=None) -> Dict[str, Any]:
         "card_data": card_data,
         "price_data": price_data,
         "image_urls": image_urls,
+        "front_rotation": front_rotation,
+        "back_rotation": back_rotation,
+        # What the hosted photos already carry, so publishing doesn't upload them again.
+        "uploaded_rotations": [front_rotation, back_rotation],
+        "orientation": turns["orientation"],
     }
 
     if goes_to_collx(result):
@@ -268,12 +300,21 @@ def auto_publish_holds(card: Dict[str, Any]) -> List[str]:
     holds: List[str] = []
     if card.get("route") != ROUTE_EBAY or not card.get("offer_id"):
         return ["no eBay draft"]
-    if card.get("price_basis") != "sold":
-        holds.append("priced from asking prices, not sold comps")
-    if card.get("needs_review") or card.get("price_confidence") != "high":
-        holds.append("price needs review")
+    # A sure-cheap card going up as an auction doesn't need an exact price: the bidding
+    # sets it. Any other card needs sold comps nothing flagged.
+    clearing = (card.get("listing_format") == "AUCTION"
+                and cheap_clear_out(card.get("price_data"), card.get("price")))
+    if not clearing:
+        if card.get("price_basis") != "sold":
+            holds.append("priced from asking prices, not sold comps")
+        if card.get("needs_review") or card.get("price_confidence") != "high":
+            holds.append("price needs review")
     if card.get("title_warnings"):
         holds.append("title warning")
+    unsure = [side for side, confidence in (card.get("orientation") or {}).items()
+              if confidence != "high"]
+    if unsure:
+        holds.append("check the {} photo is upright".format(" and ".join(unsure)))
     holds += card.get("value_signals") or []
     try:
         price = float(card.get("price") or 0)
