@@ -6,6 +6,7 @@ Run: python tools/test_reprice_shipping.py
 """
 
 import copy
+import re
 import sys
 from pathlib import Path
 
@@ -158,14 +159,18 @@ def test_inventory_path():
     check("package already right: item not rewritten", item_put(puts) is None)
 
 
-def stub_trading(profile_id):
+def stub_trading(profile_id, floor=None, price="4.99"):
     sent = []
+    offer_xml = "" if floor is None else (
+        '<ListingDetails><MinimumBestOfferPrice currencyID="USD">{}</MinimumBestOfferPrice>'
+        '</ListingDetails><StartPrice currencyID="USD">{}</StartPrice>').format(floor, price)
 
     def fake_call(name, body, token=None):
         sent.append((name, body))
         if name == "GetItem":
             if profile_id is None:
-                return "<GetItemResponse><Ack>Success</Ack><Item></Item></GetItemResponse>"
+                return ("<GetItemResponse><Ack>Success</Ack><Item>{}</Item></GetItemResponse>"
+                        .format(offer_xml))
             return ("<GetItemResponse><Ack>Success</Ack><Item><SellerProfiles>"
                     "<SellerShippingProfile><ShippingProfileID>{}</ShippingProfileID>"
                     "<ShippingProfileName>x</ShippingProfileName></SellerShippingProfile>"
@@ -208,6 +213,37 @@ def test_trading_path():
         check("{}: price only".format(label),
               "SellerProfiles" not in body and "ShippingPackageDetails" not in body
               and "{:.2f}".format(price) in body, body)
+
+
+def sent_floor(body):
+    found = re.search(r"<MinimumBestOfferPrice[^>]*>([^<]*)<", body)
+    return found.group(1) if found else None
+
+
+def test_trading_offer_floor():
+    print("\n3b. Best-offer floor moves with the price (Trading API)")
+    # The live failure: $4.99 with a $2.00 floor, marked down to $1.99.
+    sent = stub_trading(None, floor="2.0")
+    result = trading.revise_listing_price("111", 1.99)
+    check("floor drops below the new price", sent_floor(revise_body(sent)) == "0.99",
+          revise_body(sent))
+    check("result reports the floor", result["offer_floor"] == 0.99, result)
+
+    sent = stub_trading(None, floor="40.0", price="100.0")
+    trading.revise_listing_price("111", 50.0)
+    check("floor follows MIN_OFFER_RATIO", sent_floor(revise_body(sent)) == "{:.2f}".format(
+        50.0 * settings.MIN_OFFER_RATIO), revise_body(sent))
+
+    sent = stub_trading(None, floor="40.0", price="100.0")
+    trading.revise_listing_price("111", 50.0, keep_existing_ratio=True)
+    check("keep_existing_ratio keeps 40%", sent_floor(revise_body(sent)) == "20.00",
+          revise_body(sent))
+
+    for floor in (None, "0.0"):
+        sent = stub_trading(None, floor=floor)
+        trading.revise_listing_price("111", 1.99)
+        check("no floor ({}) -> none added".format(floor),
+              sent_floor(revise_body(sent)) is None, revise_body(sent))
 
 
 def live_ebay(offer, package, accepts):
@@ -319,6 +355,7 @@ def main():
     test_inventory_path()
     test_live_switch()
     test_trading_path()
+    test_trading_offer_floor()
     print("\n{} failure(s)".format(len(failures)))
     for label in failures:
         print("  - " + label)

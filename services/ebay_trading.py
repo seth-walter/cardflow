@@ -158,23 +158,44 @@ def fetch_item_category(item_id: str) -> str:
     return category
 
 
-def fetch_shipping_profile_id(item_id: str) -> str:
-    """The business shipping policy a listing uses, or "" if it has none or can't be read."""
+def _amount(text: str) -> Optional[float]:
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def fetch_revise_details(item_id: str) -> Dict[str, Any]:
+    """What a price change has to carry along: shipping policy, price, best-offer floor.
+
+    `offer_floor` is the auto-decline amount, None when the listing has none. Everything
+    is blank when the listing can't be read, so the price alone is still sent.
+    """
+    blank = {"shipping_profile": "", "price": None, "offer_floor": None}
     body = (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
         "<ItemID>{}</ItemID>"
         "<OutputSelector>Item.SellerProfiles</OutputSelector>"
+        "<OutputSelector>Item.StartPrice</OutputSelector>"
+        "<OutputSelector>Item.ListingDetails.MinimumBestOfferPrice</OutputSelector>"
         "</GetItemRequest>"
     ).format(escape(str(item_id)))
     try:
         xml = _call("GetItem", body)
     except Exception:
-        return ""
+        return blank
     if not _ack_ok(xml):
-        return ""
+        return blank
     block = _blocks(xml, "SellerShippingProfile")
-    return _tag(block[0], "ShippingProfileID") if block else ""
+    # Amounts carry a currencyID attribute, which _tag does not match.
+    price = re.search(r"<StartPrice[^>]*>([^<]*)<", xml)
+    floor = re.search(r"<MinimumBestOfferPrice[^>]*>([^<]*)<", xml)
+    return {
+        "shipping_profile": _tag(block[0], "ShippingProfileID") if block else "",
+        "price": _amount(price.group(1)) if price else None,
+        "offer_floor": (_amount(floor.group(1)) or None) if floor else None,
+    }
 
 
 def _package_xml(package: Dict[str, Any]) -> str:
@@ -194,17 +215,36 @@ def _package_xml(package: Dict[str, Any]) -> str:
              int(ounces // 16), ounces % 16)
 
 
-def revise_listing_price(item_id: str, new_price: float) -> Dict[str, Any]:
+def revise_listing_price(item_id: str, new_price: float,
+                         keep_existing_ratio: bool = False) -> Dict[str, Any]:
     """Change the price of a listing the Inventory API cannot touch.
 
     When the new price crosses the $20 line and the listing is on one of the CardFlow
     envelope / boxed policies, the shipping policy and package size switch with it.
+
+    A listing's best-offer floor (auto-decline) moves with the price, to MIN_OFFER_RATIO
+    of it or, with `keep_existing_ratio`, by the ratio it had. Left behind, it can end up
+    above the new price, and eBay then refuses the whole change. A listing without a
+    floor is not given one.
     """
     # Imported here: ebay_listings imports this module.
     from services.ebay_inventory import get_package_details
     from services.ebay_listings import shipping_policy_for
+    from services.ebay_offers import suggested_min_offer
 
-    new_policy = shipping_policy_for(fetch_shipping_profile_id(item_id), new_price)
+    details = fetch_revise_details(item_id)
+    offer_floor, floor_xml = details["offer_floor"], ""
+    if offer_floor:
+        if keep_existing_ratio and details["price"]:
+            offer_floor = min(round(offer_floor / details["price"] * float(new_price), 2),
+                              round(float(new_price) * 0.95, 2))
+        else:
+            offer_floor = suggested_min_offer(new_price)
+        floor_xml = (
+            '<ListingDetails><MinimumBestOfferPrice currencyID="USD">{:.2f}'
+            "</MinimumBestOfferPrice></ListingDetails>").format(offer_floor)
+
+    new_policy = shipping_policy_for(details["shipping_profile"], new_price)
     shipping_xml = ""
     if new_policy:
         shipping_xml = (
@@ -220,7 +260,7 @@ def revise_listing_price(item_id: str, new_price: float) -> Dict[str, Any]:
         '<StartPrice currencyID="USD">{:.2f}</StartPrice>'
         "{}"
         "</Item></ReviseFixedPriceItemRequest>"
-    ).format(escape(str(item_id)), float(new_price), shipping_xml)
+    ).format(escape(str(item_id)), float(new_price), floor_xml + shipping_xml)
 
     xml = _call("ReviseFixedPriceItem", body)
     if not _ack_ok(xml):
@@ -228,4 +268,5 @@ def revise_listing_price(item_id: str, new_price: float) -> Dict[str, Any]:
 
     return {"item_id": item_id, "price": round(float(new_price), 2),
             "shipping_policy": new_policy or "",
+            "offer_floor": offer_floor,
             "fees_xml_present": "<Fees>" in xml}

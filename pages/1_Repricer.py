@@ -573,7 +573,8 @@ with apply_area:
                     else:
                         # Listed outside this app: no Inventory offer exists, so the price
                         # is changed through the legacy Trading API instead.
-                        revise_listing_price(row["listing_id"], new_price)
+                        revise_listing_price(row["listing_id"], new_price,
+                                             keep_existing_ratio=keep_ratio)
                 except Exception as exc:
                     # eBay 500s intermittently on offer reads. The same listing can usually
                     # still be revised through Trading, so try that before giving up. Not
@@ -581,7 +582,8 @@ with apply_area:
                     # refuses listings made through the Inventory API anyway.
                     if offer_id and row.get("listing_id") and "Client Error" not in str(exc):
                         try:
-                            revise_listing_price(row["listing_id"], new_price)
+                            revise_listing_price(row["listing_id"], new_price,
+                                                 keep_existing_ratio=keep_ratio)
                             notices.post("apply", "caption", ui.md(
                                 "{}: Inventory API failed ({}), updated through the "
                                 "legacy API instead.".format(row["title"][:40], exc)))
