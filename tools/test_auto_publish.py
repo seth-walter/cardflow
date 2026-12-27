@@ -82,6 +82,7 @@ def main():
 
     print("\n4. Sold price cross-checked against live asks")
     settings.SOLDCOMPS_API_KEY = ""
+    settings.APIFY_TOKEN = ""
     settings.PRICECHARTING_TOKEN = ""
     sources.OWN_SALES_PATH = str(Path(tempfile.mkdtemp()) / "none.json")
     original_sold = list(pricing.SOLD_SOURCES)

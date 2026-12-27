@@ -104,7 +104,7 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
 - **Sold comps first.** Prices come from sources in order of trust:
   1. your own past sales (pulled from eBay),
   2. TCG market prices (TCGplayer for Pokémon, the One Piece card database),
-  3. sold-comps.com (real completed eBay sales),
+  3. Apify, then sold-comps.com (real completed eBay sales),
   4. PriceCharting / SportsCardsPro,
   5. current eBay asking prices, adjusted down by your own measured ask-to-sold ratio.
 - **Best Offer aware.** eBay now shows accepted offer amounts. You choose whether they
@@ -219,7 +219,7 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
   (Best Offer floor and envelope/box shipping switch included), are recorded in the
   reprice history, and are listed under **Recent markdowns**. **Rebuild now** makes a
   fresh plan at any time.
-- Doesn't use your sold-comps.com quota: sold values come from its cache and your own
+- Doesn't use your Apify credit or sold-comps.com quota: sold values come from their caches and your own
   sales. Tune it with the `MARKDOWN_*` settings in `.env`.
 
 ---
@@ -234,7 +234,8 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
 | A **Google Gemini API key** (or an OpenAI key) | Yes | ~1.5¢ a card |
 | A **Cloudinary account** (hosts listing photos) | Yes | Free tier is plenty |
 | A document scanner that saves to a folder | No (you can upload photos) | |
-| sold-comps.com key (real sold prices) | Recommended | Free, 100 lookups/month |
+| Apify token (real eBay sold prices) | Recommended | About 8¢ a card, first $5/month free |
+| sold-comps.com key (backup sold prices) | Optional | Free, 100 lookups/month |
 | PriceCharting API token | No | Paid |
 
 ---
@@ -350,7 +351,14 @@ venv/bin/python tools/ebay_setup.py              # Mac/Linux
 
 ### 8. Sold comps (recommended)
 
-Sign up at [sold-comps.com](https://sold-comps.com) (free, 100 lookups a month) and put
+**Apify (tried first).** Sign up at [apify.com](https://apify.com) (free, $5 of credit a
+month, no card), copy your token from **Settings → API & Integrations** and put it in
+`APIFY_TOKEN`. Each sold listing fetched costs about $0.004, so a card is about 8¢ at the
+default 20 results. CardFlow stops at `APIFY_MONTHLY_BUDGET` and says so on the main page.
+Accepted offers (only the asking price is known) and graded copies of a raw card are left
+out of these comps. Check it with `python tools/check_apify.py`, which costs about 25¢.
+
+**sold-comps.com (backup).** Sign up at [sold-comps.com](https://sold-comps.com) (free, 100 lookups a month) and put
 the key in `SOLDCOMPS_API_KEY`. Without it, prices come from asking prices and are
 flagged as estimates. Results are cached for a week, so rescanning the same card costs
 nothing.
@@ -454,6 +462,8 @@ The ones people usually change:
 | `COLLX_UNDER` | `0` | Cards priced below this skip eBay and go to the CollX pile (`0` = off) |
 | `CDP_TEMPLATE_PATH` | `config/cdp_template.csv` | Card Dealer Pro's import template, for exact export columns |
 | `MIN_OFFER_RATIO` | `0.20` | Best Offers below this share of price are auto-declined |
+| `APIFY_RESULTS_PER_CARD` | `20` | Sold listings fetched per card, about $0.004 each |
+| `APIFY_MONTHLY_BUDGET` | `5` | CardFlow stops using Apify for the month at this many dollars |
 | `SOLDCOMPS_OFFER_MODE` | `include` | Count accepted Best Offers as comps: `include`, `exclude`, `prefer` |
 | `MIN_COMPS_FOR_CONFIDENCE` | `3` | Fewer comps than this flags NEEDS PRICE REVIEW |
 | `ASK_TO_SOLD_FACTOR` | `1.0` | Multiplier for asking-price estimates (set by `calibrate_prices.py`) |

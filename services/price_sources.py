@@ -22,6 +22,7 @@ from core.listing_builder import build_comp_query, is_tcg_card
 from services.card_aspects import clean_text, is_non_sport_card
 from services.ebay_browse import ebay_browse_search, summarize_comps
 from services.soldcomps import fetch_sold
+from services import apify_comps
 
 OWN_SALES_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "own_sales.json"
@@ -158,6 +159,26 @@ def essential_name_terms(card_data: Dict[str, Any]) -> List[str]:
             return [max(words, key=len)]
 
     return []
+
+
+def apify_sold(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Median of real eBay completed sales, through Apify.
+
+    Accepted offers and mismatched graded copies are already left out, so every sale
+    counted here is one a buyer paid for a copy like this one.
+    """
+    query = build_comp_query(card_data)
+    if not query.strip():
+        return None
+    summary = apify_comps.fetch_sold(query, required_terms=essential_name_terms(card_data))
+    if not summary:
+        return None
+    detail = "{} eBay sale(s) in the last {} days".format(
+        summary["count"], settings.SOLDCOMPS_DAYS)
+    if summary.get("latest_sale"):
+        detail += ", latest {}".format(summary["latest_sale"])
+    return _quote("apify", "sold", summary["price"], low=summary["low"],
+                  high=summary["high"], count=summary["count"], detail=detail)
 
 
 def soldcomps(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -340,5 +361,5 @@ def _load_own_sales() -> List[Dict[str, Any]]:
 
 
 # Highest trust first: the first source that answers with a price wins.
-SOLD_SOURCES = [own_sales, tcgplayer_market, onepiece_market, soldcomps,
+SOLD_SOURCES = [own_sales, tcgplayer_market, onepiece_market, apify_sold, soldcomps,
                 pricecharting]

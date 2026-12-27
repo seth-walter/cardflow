@@ -94,6 +94,15 @@ SOLDCOMPS_ENOUGH_COMPS = int(os.getenv("SOLDCOMPS_ENOUGH_COMPS", "8"))
 # words to count as a comp. Measured on real listings: 0.8 separates parallels cleanly.
 SOLDCOMPS_MIN_RELEVANCE = float(os.getenv("SOLDCOMPS_MIN_RELEVANCE", "0.8"))
 
+# Apify (apify.com): real eBay completed sales, tried before SoldComps. Billed per sold
+# listing returned, so results per card is the cost dial: 20 at $0.004 is 8 cents a card.
+APIFY_TOKEN = os.getenv("APIFY_TOKEN", "").strip()
+APIFY_ACTOR = os.getenv("APIFY_ACTOR", "caffein.dev/ebay-sold-listings").strip()
+APIFY_RESULTS_PER_CARD = int(os.getenv("APIFY_RESULTS_PER_CARD", "20"))
+APIFY_PRICE_PER_RESULT = float(os.getenv("APIFY_PRICE_PER_RESULT", "0.004"))
+# CardFlow stops asking Apify once its own estimate of the month's spend gets here.
+APIFY_MONTHLY_BUDGET = float(os.getenv("APIFY_MONTHLY_BUDGET", "5"))
+
 # Best Offer floor: offers below this share of the asking price are auto-declined.
 # 0.20 lets almost anything through, which is the point - a low offer is still a sale.
 MIN_OFFER_RATIO = float(os.getenv("MIN_OFFER_RATIO", "0.20"))

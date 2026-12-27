@@ -201,7 +201,7 @@ check("row repriced since plan built is refused", not again[0]["ok"] and not cal
 
 # ---- cached sold value never calls the API
 import requests  # noqa: E402
-from services import soldcomps  # noqa: E402
+from services import apify_comps, soldcomps  # noqa: E402
 from config import settings  # noqa: E402
 
 
@@ -212,6 +212,7 @@ def no_network(*args, **kwargs):
 real_get = requests.get
 requests.get = no_network
 soldcomps.CACHE_PATH = os.path.join(tmp, "sc.json")
+apify_comps.CACHE_PATH = os.path.join(tmp, "apify.json")
 try:
     check("no cache entry -> None, no request",
           ms.cached_sold_value({"comp_query_override": TITLE}) is None)

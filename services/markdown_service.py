@@ -3,7 +3,7 @@
 Lookups are kept cheap on purpose, because this runs every day over every sitting
 listing:
 
-- Sold-comp value comes from your own past sales and the sold-comps.com DISK CACHE only.
+- Sold-comp value comes from your own past sales and the sold-comp DISK CACHES only.
   The free plan allows 100 requests a month; a daily job must never spend them.
 - Competing live listings come from eBay's Browse API (free, generous daily limit).
 
@@ -46,13 +46,20 @@ def rules() -> Dict[str, float]:
 # ---------------------------------------------------------------- inputs
 
 def cached_sold_value(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Sold-comp quote from the sold-comps.com disk cache, never the API."""
-    from services import soldcomps
+    """Sold-comp quote from the Apify or sold-comps.com disk cache, never the API."""
+    from services import apify_comps, soldcomps
     from services.price_sources import _quote, essential_name_terms
 
     query = build_comp_query(card_data)
     if not query.strip():
         return None
+    summary = apify_comps.cached_summary(query, essential_name_terms(card_data),
+                                         settings.MARKDOWN_COMP_MAX_AGE_DAYS)
+    if summary:
+        return _quote("apify (cached {})".format(summary["fetched_at"][:10]), "sold",
+                      summary["price"], low=summary.get("low"), high=summary.get("high"),
+                      count=summary.get("count"),
+                      detail="{} eBay sale(s)".format(summary.get("count")))
     entry = soldcomps._load_cache().get(
         "{}|{}d".format(query.strip().lower(), settings.SOLDCOMPS_DAYS))
     if not entry:
