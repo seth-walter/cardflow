@@ -50,7 +50,6 @@ def main():
     # Keys live in .env, so the networked sources must be disabled or this suite calls
     # them for real and spends request quota.
     settings.SOLDCOMPS_API_KEY = ""
-    settings.APIFY_TOKEN = ""
     settings.PRICECHARTING_TOKEN = ""
     sources.OWN_SALES_PATH = str(Path(tempfile.mkdtemp()) / "no_sales.json")
 
@@ -170,7 +169,6 @@ def main():
     check("damage detected", damage_terms(damaged) == ["damaged"], damage_terms(damaged))
 
     settings.SOLDCOMPS_API_KEY = ""
-    settings.APIFY_TOKEN = ""
     stub_active(count=9, median_price=30.0, low=28.0, high=33.0)
     result = pricing.get_price_estimate({"comp_query_override": damaged})
     check("damaged card is flagged", result["needs_review"] is True, result["review_reasons"])
@@ -211,6 +209,7 @@ def main():
                 "low": 24.0 if items else None, "high": 33.0 if items else None,
                 "examples": []}
 
+    settings.CHEAP_ASKS_UNDER = 0   # counting only the asking-price fallback here
     sources.ebay_browse_search = picky_search
     sources.summarize_comps = summarise_them
 

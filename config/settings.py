@@ -94,25 +94,25 @@ SOLDCOMPS_ENOUGH_COMPS = int(os.getenv("SOLDCOMPS_ENOUGH_COMPS", "8"))
 # words to count as a comp. Measured on real listings: 0.8 separates parallels cleanly.
 SOLDCOMPS_MIN_RELEVANCE = float(os.getenv("SOLDCOMPS_MIN_RELEVANCE", "0.8"))
 
-# Apify (apify.com): real eBay completed sales, tried before SoldComps. Billed per sold
-# listing returned, so results per card is the cost dial: 20 at $0.004 is 8 cents a card.
-APIFY_TOKEN = os.getenv("APIFY_TOKEN", "").strip()
-APIFY_ACTOR = os.getenv("APIFY_ACTOR", "caffein.dev/ebay-sold-listings").strip()
-APIFY_RESULTS_PER_CARD = int(os.getenv("APIFY_RESULTS_PER_CARD", "20"))
-APIFY_PRICE_PER_RESULT = float(os.getenv("APIFY_PRICE_PER_RESULT", "0.004"))
-# CardFlow stops asking Apify once its own estimate of the month's spend gets here.
-APIFY_MONTHLY_BUDGET = float(os.getenv("APIFY_MONTHLY_BUDGET", "5"))
-
 # Best Offer floor: offers below this share of the asking price are auto-declined.
 # 0.20 lets almost anything through, which is the point - a low offer is still a sale.
 MIN_OFFER_RATIO = float(os.getenv("MIN_OFFER_RATIO", "0.20"))
 # eBay will not accept a floor under a dollar.
 MIN_OFFER_ABSOLUTE = float(os.getenv("MIN_OFFER_ABSOLUTE", "0.99"))
 
-# eBay now shows the accepted amount on Best Offer sales, which makes them the truest
-# record of what a buyer actually paid. "include" counts them alongside Buy It Now
+# Accepted offers only count when the amount really paid is known (see
+# SOLDCOMPS_REAL_OFFERS_FROM). "include" counts them alongside Buy It Now
 # sales, "exclude" ignores them, "prefer" uses them alone when there are enough.
 SOLDCOMPS_OFFER_MODE = os.getenv("SOLDCOMPS_OFFER_MODE", "include").strip().lower()
+
+# Look up what accepted offers really paid on cards asking this much or more. Costs a
+# second search when there are any. 0 turns it off, and offers are then ignored.
+SOLDCOMPS_REAL_OFFERS_FROM = float(os.getenv("SOLDCOMPS_REAL_OFFERS_FROM", "40"))
+
+# A scanned card skips the paid sold search when at least this many live copies match it
+# exactly and three quarters of them ask under this price. 0 always does the sold search.
+CHEAP_ASKS_UNDER = float(os.getenv("CHEAP_ASKS_UNDER", "15"))
+CHEAP_ASKS_MIN = int(os.getenv("CHEAP_ASKS_MIN", "3"))
 
 # --- price safety checks ------------------------------------------------------
 # A sold price is held for review when live listings of the exact same search ask this

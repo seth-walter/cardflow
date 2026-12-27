@@ -87,7 +87,14 @@ def ebay_error_text(response: requests.Response) -> str:
     return "; ".join(parts) or response.text[:300]
 
 
+APP_TOKEN_KEPT_SECONDS = 3600   # eBay's last two hours, and it limits how many are issued
+_app_token = {"value": "", "until": 0.0}
+
+
 def get_ebay_app_token() -> str:
+    if _app_token["value"] and time.time() < _app_token["until"]:
+        return _app_token["value"]
+
     auth = base64.b64encode(
         f"{settings.EBAY_CLIENT_ID}:{settings.EBAY_CLIENT_SECRET}".encode()
     ).decode()
@@ -109,4 +116,6 @@ def get_ebay_app_token() -> str:
         timeout=30,
     )
     response.raise_for_status()
-    return response.json()["access_token"]
+    _app_token["value"] = response.json()["access_token"]
+    _app_token["until"] = time.time() + APP_TOKEN_KEPT_SECONDS
+    return _app_token["value"]

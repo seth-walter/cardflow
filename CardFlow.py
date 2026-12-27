@@ -18,7 +18,7 @@ import streamlit as st
 from config import settings
 from core.batch_processor import ensure_card_category, reupload_rotated_images
 from core.listing_builder import apply_title_to_description, build_comp_query
-from services import apify_comps, gemini_service
+from services import gemini_service, soldcomps
 from services.card_aspects import match_title_year
 from utils import notices, ui
 from utils.text_utils import ebay_safe
@@ -218,10 +218,6 @@ with st.sidebar:
             help="Clears listed scans out of the folder so the next stack starts clean. "
                  "Moving keeps the full-size originals in a 'published' subfolder.",
         )
-        comps_status = apify_comps.status()
-        if comps_status["on"]:
-            st.caption(ui.md("eBay sold prices (Apify): about ${:.2f} of ${:.2f} used this "
-                             "month.".format(comps_status["spent"], comps_status["budget"])))
     if max_cards_value != session.max_cards:
         session.set_max_cards(max_cards_value)
     # Auto-published cards are cleared by the background worker, the same way.
@@ -351,9 +347,12 @@ if settings.COLLX_UNDER > 0:
         settings.COLLX_UNDER))
 ui.stats(tiles, helps)
 
-comps_problem = apify_comps.status()["problem"]
-if comps_problem:
-    st.warning(ui.md(comps_problem))
+comps_status = soldcomps.status()
+if comps_status["problem"]:
+    st.warning(ui.md(comps_status["problem"]))
+elif comps_status["remaining"] is not None:
+    st.caption("eBay sold searches left this month: {:,} of {:,}, not counting any credits "
+               "you bought.".format(comps_status["remaining"], comps_status["limit"] or 0))
 
 if stats["total"]:
     st.progress(min(1.0, stats["total"] / float(stats["max_cards"])))

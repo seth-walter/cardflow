@@ -31,7 +31,7 @@ TITLE = "2025 topps chrome harden refractor"
 
 def sale(price, offer=False, title=TITLE, ended="2026-09-01"):
     return {"listingType": "sold", "soldPrice": str(price), "title": title,
-            "bestOfferAccepted": offer, "endedAt": ended}
+            "bestOfferAccepted": offer, "boaHydrated": offer, "endedAt": ended}
 
 
 def main():
@@ -48,6 +48,20 @@ def main():
     check("offer median separate", summary["offer_median"] == 33.5, summary["offer_median"])
     check("bin median separate", summary["bin_median"] == 49.0, summary["bin_median"])
     check("headline median spans both", summary["price"] == 41.5, summary["price"])
+
+    asking = dict(sale(90, offer=True), boaHydrated=False)
+    check("an offer with only the asking price known is ignored",
+          sc.summarise(items + [asking] * 5, TITLE)["price"] == 41.5)
+    paid = dict(sale(90, offer=True), boaAcceptedPrice="35")
+    check("the accepted amount is used, not the asking price",
+          sc.summarise([sale(50), sale(48), paid, sale(32, offer=True)], TITLE)["price"] == 41.5)
+    slabs = [sale(400, title=TITLE + t) for t in (" PSA 10", " Gem Mint 10", " BGS 9.5")]
+    check("graded sales never price a raw card",
+          sc.summarise(items + slabs, TITLE)["price"] == 41.5)
+    check("raw sales never price a graded card",
+          sc.summarise(items + slabs, TITLE + " PSA 10") is None
+          or sc.summarise(items + slabs, TITLE + " PSA 10")["price"] == 400)
+    check("a card number is not a grade", not sc.GRADED.search("Topps Chrome #10 Hunter /99"))
 
     print("\n2. A card nobody negotiates on reports no offers")
     plain = sc.summarise([sale(10), sale(11), sale(12)], TITLE)
@@ -112,6 +126,7 @@ def main():
             return {"items": items, "hasNextPage": False}
 
     sc.requests.get = lambda *a, **k: Response()
+    sources.ebay_browse_search = lambda q, limit=12: []
 
     quote = sources.soldcomps({"comp_query_override": TITLE})
     check("quote produced", quote is not None)

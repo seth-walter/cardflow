@@ -116,11 +116,63 @@ def main():
     sc.requests.get = boom
     check("network failure returns nothing", sc.fetch_sold("brand new query three") is None)
 
+    class Quota(FakeResponse):
+        headers = {"x-usage-remaining": "0", "x-usage-limit": "100"}
+
+    sc._paused_until = 0.0
+    tries = []
+    sc.requests.get = lambda *a, **k: (tries.append(1), Quota({}, status=429))[1]
+    sc.fetch_sold("quota query one")
+    sc.fetch_sold("quota query two")
+    check("running out is said out loud", "run out" in sc.status()["problem"], sc.status())
+    check("and stops further calls", len(tries) == 1, len(tries))
+    sc._paused_until, sc._problem = 0.0, ""
+    sc._usage.clear()
+
+    print("\n6b. Obviously cheap cards skip the paid search, everything else does not")
+    card = {"year": "2025", "brand": "Topps Chrome", "player_athlete": "Will Howard",
+            "card_number": "321"}
+
+    def asks(*prices, title="2025 Topps Chrome Will Howard #321 RC"):
+        sources._asks_kept.clear()
+        sources.ebay_browse_search = lambda q, limit=12: [
+            {"title": title, "price": {"value": str(p)}} for p in prices]
+
+    asks(2, 3, 4, 5)
+    quote = sources.cheap_asks(card)
+    check("cheap card settled free, as an estimate", quote and quote["basis"] == "ask", quote)
+    from services.ebay_auction import cheap_clear_out
+    check("and it can go to a minimum-bid auction",
+          cheap_clear_out(dict(quote, estimated_price=quote["price"]), quote["price"]))
+    check("numbered card is never skipped",
+          sources.cheap_asks(dict(card, variant="Gold /50")) is None)
+    check("autograph is never skipped",
+          sources.cheap_asks(dict(card, variant="Autograph")) is None)
+    check("unsure identity is never skipped",
+          sources.cheap_asks(dict(card, identity_review=["maybe a parallel"])) is None)
+    check("Repricer is never skipped",
+          sources.cheap_asks({"comp_query_override": "2025 Topps Chrome Will Howard 321"}) is None)
+    check("base-card asks never settle a parallel",
+          sources.cheap_asks(dict(card, variant="Gold Refractor")) is None)
+    asks(2, 3, 40, 50)
+    check("mixed asks are not cheap", sources.cheap_asks(card) is None)
+    asks(2, 3)
+    check("too few asks are not enough", sources.cheap_asks(card) is None)
+
+    print("\n6c. Real offer prices are bought only when they matter")
+    asks(2, 3, 4)
+    check("not for a cheap card", not sources.wants_real_offers(card, "2025 Topps Chrome Will Howard 321"))
+    asks(90, 100, 110)
+    check("yes for a dear one", sources.wants_real_offers(card, "2025 Topps Chrome Will Howard 321"))
+    asks()
+    check("yes when nothing is known", sources.wants_real_offers(card, "2025 Topps Chrome Will Howard 321"))
+
     print("\n7. Wired into pricing ahead of asking prices")
     check("in the sold source list", sources.soldcomps in sources.SOLD_SOURCES)
     order = [f.__name__ for f in sources.SOLD_SOURCES]
     check("free TCGplayer tried before paid quota",
-          order.index("tcgplayer_market") < order.index("soldcomps"), order)
+          order.index("tcgplayer_market") < order.index("cheap_asks")
+          < order.index("soldcomps"), order)
     check("tried before asking prices", "soldcomps" in order)
 
     settings.SOLDCOMPS_API_KEY = ""

@@ -12,6 +12,7 @@ labelled as an estimate everywhere it is shown.
 import json
 import os
 import re
+import time
 from statistics import median
 from typing import Any, Dict, List, Optional
 
@@ -21,8 +22,8 @@ from config import settings
 from core.listing_builder import build_comp_query, is_tcg_card
 from services.card_aspects import clean_text, is_non_sport_card
 from services.ebay_browse import ebay_browse_search, summarize_comps
-from services.soldcomps import fetch_sold
-from services import apify_comps
+from services.soldcomps import GRADED, fetch_sold, percentile, tokens
+from services.value_signals import value_signals
 
 OWN_SALES_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "own_sales.json"
@@ -161,24 +162,69 @@ def essential_name_terms(card_data: Dict[str, Any]) -> List[str]:
     return []
 
 
-def apify_sold(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Median of real eBay completed sales, through Apify.
+ASKS_KEPT_SECONDS = 600
+_asks_kept: Dict[str, Any] = {}   # query -> (when, prices); one card asks twice in a row
 
-    Accepted offers and mismatched graded copies are already left out, so every sale
-    counted here is one a buyer paid for a copy like this one.
+
+def matching_asks(query: str) -> List[float]:
+    """Live asking prices whose title has every word of the search, cheapest first.
+
+    Free. Every word is required because one missing word ("Gold", "Refractor") is the
+    difference between a parallel and its base card.
     """
+    kept = _asks_kept.get(query)
+    if kept and time.time() - kept[0] < ASKS_KEPT_SECONDS:
+        return kept[1]
+    wanted = set(tokens(query))
+    want_graded = bool(GRADED.search(query))
+    prices = []
+    for item in ebay_browse_search(query, limit=50):
+        title = item.get("title") or ""
+        if not wanted <= set(tokens(title)) or bool(GRADED.search(title)) != want_graded:
+            continue
+        try:
+            prices.append(float((item.get("price") or {}).get("value")))
+        except (TypeError, ValueError):
+            continue
+    if len(_asks_kept) > 500:
+        _asks_kept.clear()
+    _asks_kept[query] = (time.time(), sorted(prices))
+    return sorted(prices)
+
+
+def cheap_asks(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Settles an obviously cheap card for free, saving the paid sold search.
+
+    Sellers ask more than cards sell for, so when nearly every live copy asks under
+    CHEAP_ASKS_UNDER the card is cheap whatever the sales say, and it auctions at the
+    minimum anyway. Anything that might be a hit, or might not be the card we think it
+    is, always gets the full lookup. So does the Repricer, which needs a real price.
+    """
+    limit = settings.CHEAP_ASKS_UNDER
     query = build_comp_query(card_data)
-    if not query.strip():
+    if (limit <= 0 or not query.strip() or card_data.get("comp_query_override")
+            or card_data.get("identity_review") or value_signals(card_data, query)):
         return None
-    summary = apify_comps.fetch_sold(query, required_terms=essential_name_terms(card_data))
-    if not summary:
+    prices = matching_asks(query)
+    if len(prices) < settings.CHEAP_ASKS_MIN or percentile(prices, 0.75) >= limit:
         return None
-    detail = "{} eBay sale(s) in the last {} days".format(
-        summary["count"], settings.SOLDCOMPS_DAYS)
-    if summary.get("latest_sale"):
-        detail += ", latest {}".format(summary["latest_sale"])
-    return _quote("apify", "sold", summary["price"], low=summary["low"],
-                  high=summary["high"], count=summary["count"], detail=detail)
+    return _quote("cheap_asks", "ask", median(prices), low=percentile(prices, 0.25),
+                  high=percentile(prices, 0.75), count=len(prices),
+                  detail="{} live copies, most asking under ${:.0f}".format(
+                      len(prices), limit))
+
+
+def wants_real_offers(card_data: Dict[str, Any], query: str) -> bool:
+    """Whether knowing what accepted offers really paid is worth a second search."""
+    if settings.SOLDCOMPS_REAL_OFFERS_FROM <= 0:
+        return False
+    if value_signals(card_data, query):
+        return True
+    try:
+        prices = matching_asks(query)
+    except Exception:
+        return True
+    return not prices or median(prices) >= settings.SOLDCOMPS_REAL_OFFERS_FROM
 
 
 def soldcomps(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -188,10 +234,11 @@ def soldcomps(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     comp count and spread instead of having to trust a single aggregated number.
     """
     query = build_comp_query(card_data)
-    if not query.strip():
+    if not query.strip() or not settings.SOLDCOMPS_API_KEY:
         return None
 
-    summary = fetch_sold(query, required_terms=essential_name_terms(card_data))
+    summary = fetch_sold(query, required_terms=essential_name_terms(card_data),
+                         real_offers=wants_real_offers(card_data, query))
     if not summary:
         return None
 
@@ -211,9 +258,8 @@ def soldcomps(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     )
 
     if quote:
-        # eBay publishes the accepted amount on Best Offer sales, so these record what a
-        # buyer paid rather than what a seller asked. Carried through so the UI can show
-        # how negotiable a card is.
+        # Only offers whose real accepted amount is known are counted. Carried through so
+        # the UI can show how negotiable a card is.
         quote["offers"] = {
             "offer_sales": offers,
             "bin_sales": summary.get("bin_sales") or 0,
@@ -361,5 +407,6 @@ def _load_own_sales() -> List[Dict[str, Any]]:
 
 
 # Highest trust first: the first source that answers with a price wins.
-SOLD_SOURCES = [own_sales, tcgplayer_market, onepiece_market, apify_sold, soldcomps,
+# cheap_asks is not a sold price: it stops an obviously cheap card using a paid search.
+SOLD_SOURCES = [own_sales, tcgplayer_market, onepiece_market, cheap_asks, soldcomps,
                 pricecharting]

@@ -4,14 +4,15 @@ This is the source the app was missing: individual sold listings rather than a d
 number, which means a price can be reported with how many sales it rests on, how far
 apart they were, and how recent they are.
 
-Responses are cached on disk because the free plan allows only 100 requests a month and
-the same card is often priced more than once (scan, then reprice).
+Responses are cached on disk because every search is paid for (100 free a month, then
+$3 per 1,000) and the same card is often priced more than once (scan, then reprice).
 """
 
 import json
 import os
 import re
 import threading
+import time
 from datetime import datetime, timedelta
 from statistics import median
 from typing import Any, Dict, List, Optional
@@ -27,6 +28,17 @@ CACHE_PATH = os.path.join(
 )
 
 _cache_lock = threading.Lock()
+
+PAUSE_AFTER_REFUSAL = 600   # stop asking for a while once the service says no
+_usage: Dict[str, Any] = {}
+_problem = ""
+_paused_until = 0.0
+
+# A graded copy sells for many times a raw one, so the two never price each other.
+GRADED = re.compile(
+    r"\b(?:psa|bgs|bvg|sgc|cgc|csg|hga|beckett|tag)\s*(?:gem\s*(?:mint|mt)|mint|pristine|"
+    r"black\s*label|authentic|auth|graded)?\s*#?\s*(?:10|[1-9](?:\.5)?)\b"
+    r"|\b(?:gem\s*(?:mint|mt)|pristine)\s*10\b|\bgraded\b|\bslab(?:bed)?\b", re.I)
 
 
 def _load_cache() -> Dict[str, Any]:
@@ -114,12 +126,15 @@ def split_by_sale_type(items: List[Dict[str, Any]], keyword: str = "",
                        required_terms: Optional[List[str]] = None):
     """Prices of the comps that really describe this card, split by how they sold.
 
-    eBay reveals the accepted amount on Best Offer sales, so an offer sale records what
-    a buyer actually paid rather than what a seller hoped for. Keeping the two groups
-    apart lets the caller see whether this card sells at ask or gets negotiated down.
+    An accepted offer only counts when the service found the amount really paid
+    (boaHydrated). Without that its price is the seller's ASKING price, which reads high.
+    Graded copies are dropped when the card is raw, and the other way round.
     """
     query_tokens = tokens(keyword) if keyword else []
-    sold = [i for i in items if i.get("listingType") in (None, "sold")]
+    want_graded = bool(GRADED.search(keyword or ""))
+    sold = [i for i in items if i.get("listingType") in (None, "sold")
+            and bool(GRADED.search(i.get("title") or "")) == want_graded
+            and (not i.get("bestOfferAccepted") or i.get("boaHydrated"))]
 
     # Frequency analysis needs a few results to work with. Terms the caller marks as
     # essential - the player or character name - are required either way, because a
@@ -146,7 +161,7 @@ def split_by_sale_type(items: List[Dict[str, Any]], keyword: str = "",
             if any(token not in title_tokens for token in required):
                 continue
 
-        raw = item.get("soldPrice")
+        raw = item.get("boaAcceptedPrice") or item.get("soldPrice")
         if raw in (None, ""):
             continue
         try:
@@ -221,7 +236,9 @@ def summarise(items: List[Dict[str, Any]], keyword: str = "",
 
 
 KEPT_ITEM_FIELDS = ("title", "soldPrice", "totalPrice", "endedAt", "listingType",
-                    "bestOfferAccepted", "condition", "url")
+                    "bestOfferAccepted", "boaHydrated", "boaAcceptedPrice", "condition",
+                    "url")
+KEPT_ITEMS = 80   # newest matching sales saved per card, so the cache file stays small
 
 
 def trim_item(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -234,9 +251,53 @@ def trim_item(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 
-def fetch_sold(keyword: str, count: int = 40,
-               required_terms: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
-    """Completed eBay sales for a search term, cached to conserve the request quota."""
+def status() -> Dict[str, Any]:
+    """For the UI: searches left this month (None until one is made) and any problem."""
+    on = bool(settings.SOLDCOMPS_API_KEY)
+    return {"on": on, "remaining": _usage.get("remaining"), "limit": _usage.get("limit"),
+            "problem": _problem if on else ""}
+
+
+def _note_reply(response) -> bool:
+    """Record what is left of the quota. False when the search was refused."""
+    global _problem, _paused_until
+    headers = getattr(response, "headers", None) or {}
+    for name in ("limit", "remaining"):
+        try:
+            _usage[name] = int(headers["x-usage-" + name])
+        except (KeyError, TypeError, ValueError):
+            pass
+    code = response.status_code
+    if code < 400:
+        _problem = ""
+        return True
+    if code in (402, 429):
+        reason = "eBay sold searches have run out (sold-comps.com). Credits are $3 per 1,000."
+        # A 429 with searches still left is only the per-minute limit.
+        if code == 429 and _usage.get("remaining"):
+            reason = "sold-comps.com asked CardFlow to slow down."
+            _paused_until = time.time() + 30
+        else:
+            _paused_until = time.time() + PAUSE_AFTER_REFUSAL
+    elif code in (401, 403):
+        reason = "sold-comps.com did not accept SOLDCOMPS_API_KEY. Check it in your .env file."
+        _paused_until = time.time() + PAUSE_AFTER_REFUSAL
+    else:
+        reason = "sold-comps.com returned an error ({}).".format(code)
+    _problem = reason + " Until that clears, prices come from other sources and more cards " \
+                        "will need your review."
+    return False
+
+
+def fetch_sold(keyword: str, count: int = 240,
+               required_terms: Optional[List[str]] = None,
+               real_offers: bool = False) -> Optional[Dict[str, Any]]:
+    """Completed eBay sales for a search term, cached to conserve the request quota.
+
+    240 results cost the same as 40. `real_offers` also asks for the amount actually paid
+    on accepted offers, which costs a second request when there are any.
+    """
+    global _problem
     key = settings.SOLDCOMPS_API_KEY
     if not key or not keyword.strip():
         return None
@@ -253,6 +314,9 @@ def fetch_sold(keyword: str, count: int = 40,
                 return summarise(entry["items"], keyword, required_terms)
             return entry.get("summary")
 
+    if time.time() < _paused_until:
+        return None
+
     sold_after = (datetime.utcnow() - timedelta(days=settings.SOLDCOMPS_DAYS)).strftime("%Y-%m-%d")
 
     # Deeper pages are the documented way to get more comps. Each one costs a request,
@@ -262,24 +326,25 @@ def fetch_sold(keyword: str, count: int = 40,
 
     for page in range(1, max(1, settings.SOLDCOMPS_MAX_PAGES) + 1):
         try:
-            response = requests.get(
-                API_URL,
-                headers={"Authorization": "Bearer " + key},
-                params={
-                    "keyword": keyword,
-                    "sold": "true",
-                    "count": count,
-                    "page": page,
-                    "soldAfter": sold_after,
-                    "sortOrder": "endedRecently",
-                },
-                timeout=30,
-            )
+            params = {
+                "keyword": keyword,
+                "sold": "true",
+                "count": count,
+                "page": page,
+                "soldAfter": sold_after,
+                "sortOrder": "endedRecently",
+            }
+            if real_offers:
+                params["hydrateBoa"] = "true"
+            response = requests.get(API_URL, headers={"Authorization": "Bearer " + key},
+                                    params=params, timeout=45)
         except Exception:
+            _problem = ("sold-comps.com could not be reached, so prices are coming from "
+                        "other sources.")
             break
 
-        # 429 is quota or rate limiting: fail quiet and let pricing fall through.
-        if response.status_code >= 400:
+        # Pricing falls through to the next source; status() tells the page why.
+        if not _note_reply(response):
             break
 
         try:
@@ -307,7 +372,9 @@ def fetch_sold(keyword: str, count: int = 40,
             "fetched_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S"),
             "summary": summary,
             "total_results": total_results,
-            "items": [trim_item(item) for item in items],
+            "items": [trim_item(item) for item in items
+                      if relevance(tokens(keyword), item.get("title") or "")
+                      >= settings.SOLDCOMPS_MIN_RELEVANCE][:KEPT_ITEMS],
         }
         _save_cache(cache)
 
