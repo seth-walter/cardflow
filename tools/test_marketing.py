@@ -115,6 +115,34 @@ def main():
     check("stop promoting", marketing.stop_promoting(["L1"])["L1"]["ok"])
     check("current ads read", marketing.current_ads() == {"L1": 4.0, "L2": 6.5})
 
+    print("\n3b. A listing already in a Seller Hub campaign")
+    cps = {"fundingModel": "COST_PER_SALE"}
+    marketing.ebay_request = fake_ebay({
+        ("GET", "/ad_campaign/C1/ad"): Reply(200, {"total": 0, "ads": []}),
+        ("GET", "/ad_campaign/H1/ad"): Reply(200, {
+            "total": 1, "ads": [{"listingId": "L7", "bidPercentage": "12.0"}]}),
+        ("GET", "/ad_campaign"): Reply(200, {"total": 4, "campaigns": [
+            {"campaignId": "C1", "campaignName": marketing.CAMPAIGN_NAME,
+             "campaignStatus": "RUNNING", "fundingStrategy": cps},
+            {"campaignId": "H1", "campaignName": "March", "campaignStatus": "RUNNING",
+             "fundingStrategy": cps},
+            {"campaignId": "H2", "campaignName": "Old", "campaignStatus": "ENDED",
+             "fundingStrategy": cps},
+            {"campaignId": "H3", "campaignName": "Clicks", "campaignStatus": "RUNNING",
+             "fundingStrategy": {"fundingModel": "COST_PER_CLICK"}}]}),
+        ("POST", "bulk_"): Reply(207, {"responses": [
+            {"listingId": lid, "statusCode": 400, "errors": [
+                {"errorId": 35036, "message": "An ad already exists."}]}
+            for lid in ("L7", "L8")]}),
+    })
+    check("found, skipping ours, ended and pay-per-click ones",
+          marketing.ads_elsewhere() == {"L7": {"rate": 12.0, "campaign": "March"}})
+    outcome = marketing.promote_listings({"L7": 5, "L8": 5})
+    check("failure names the campaign that has it",
+          not outcome["L7"]["ok"] and "12.0%" in outcome["L7"]["error"]
+          and "March" in outcome["L7"]["error"], outcome["L7"])
+    check("other failures keep eBay's reason", "35036" in outcome["L8"]["error"], outcome["L8"])
+
     print("\n4. Promote page: promote and convert from the UI")
     from streamlit.testing.v1 import AppTest
     import core.reprice
@@ -127,11 +155,14 @@ def main():
          "watch_count": 0, "start_time": start, "listing_type": "FixedPriceItem", "card_data": {}},
         {"offer_id": "", "listing_id": "L2", "title": "Seller Hub card", "price": 15.0,
          "watch_count": 0, "start_time": start, "listing_type": "FixedPriceItem", "card_data": {}},
+        {"offer_id": "", "listing_id": "L3", "title": "Already advertised", "price": 15.0,
+         "watch_count": 0, "start_time": start, "listing_type": "FixedPriceItem", "card_data": {}},
     ]
     promoted, converted = [], []
     services.ebay_listings.fetch_active_listings = lambda **kw: listings
     marketing.has_marketing_scope = lambda: True
     marketing.current_ads = lambda: {}
+    marketing.ads_elsewhere = lambda: {"L3": {"rate": 12.0, "campaign": "March"}}
     marketing.promote_listings = lambda rates: promoted.append(rates) or {
         lid: {"ok": True, "rate": rate, "error": ""} for lid, rate in rates.items()}
     services.ebay_auction.convert_to_auction = lambda offer_id, price, duration="DAYS_7": (
@@ -145,7 +176,11 @@ def main():
     page.sidebar.button[0].click().run()
     check("page renders listings", not page.exception, [e.value for e in page.exception])
     promote_buttons = [b for b in page.button if b.label == "Promote"]
-    check("promote button per listing", len(promote_buttons) == 2, [b.label for b in page.button])
+    check("promote button per listing, none for the one advertised elsewhere", len(promote_buttons) == 2, [b.label for b in page.button])
+    check("and it says where that ad is",
+          any("March" in str(c.value) for c in page.caption))
+    check("bulk promote leaves it out",
+          any(b.label == "Promote 2 listing(s)" for b in page.button), [b.label for b in page.button])
     promote_buttons[0].click().run()
     check("promote sends the listing at its rate", promoted and "L1" in promoted[-1], promoted)
     check("result shown and kept", any("Promoted at" in str(s.value) for s in page.success),

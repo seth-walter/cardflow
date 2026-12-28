@@ -37,6 +37,7 @@ state = st.session_state
 state.setdefault("promote_listings", [])
 state.setdefault("promote_priced", {})
 state.setdefault("promote_ads", {})      # listing id -> ad rate in the CardFlow campaign
+state.setdefault("promote_elsewhere", {})  # listing id -> ad in a Seller Hub campaign
 state.setdefault("promote_notes", {})    # row key -> (kind, message) from the last action
 state.setdefault("promote_converted", set())
 
@@ -54,6 +55,7 @@ def note(row, kind: str, message: str) -> None:
 def load_ads() -> None:
     try:
         state["promote_ads"] = marketing.current_ads()
+        state["promote_elsewhere"] = marketing.ads_elsewhere()
     except Exception as exc:
         st.warning(ui.md("Could not read your promoted listings: {}".format(exc)))
 
@@ -172,6 +174,7 @@ if state["promote_listings"] and not state["promote_priced"]:
 
 suggested = [row for row in rows if row["action"] == ACTION_PROMOTE and row.get("listing_id")
              and str(row["listing_id"]) not in state["promote_ads"]
+             and str(row["listing_id"]) not in state["promote_elsewhere"]
              and row_key(row) not in state["promote_converted"]]
 if can_promote and suggested:
     with st.container(border=True):
@@ -234,6 +237,7 @@ for row in visible:
         converted = key in state["promote_converted"]
         listing_id = str(row.get("listing_id") or "")
         promoted_rate = state["promote_ads"].get(listing_id)
+        elsewhere = state["promote_elsewhere"].get(listing_id)
 
         with action_col:
             st.metric("Price", "${:,.2f}".format(row["price"] or 0))
@@ -252,6 +256,14 @@ for row in visible:
                                use_container_width=True)
             elif not listing_id:
                 st.caption("No live listing id, so it cannot be promoted.")
+            elif elsewhere and promoted_rate is None:
+                st.markdown(ui.pill("Promoted at {:.1f}%".format(elsewhere["rate"]), "ok"),
+                            unsafe_allow_html=True)
+                st.caption(ui.md("In your Seller Hub campaign '{}'. eBay allows one campaign "
+                                 "per listing, so change it there.".format(
+                                     elsewhere["campaign"])))
+                st.link_button("Open Seller Hub ads", SELLER_HUB_PROMOTIONS,
+                               use_container_width=True)
             else:
                 if promoted_rate is not None:
                     st.markdown(ui.pill("Promoted at {:.1f}%".format(promoted_rate), "ok"),

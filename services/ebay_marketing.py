@@ -137,6 +137,19 @@ def promote_listings(rates: Dict[str, float]) -> Dict[str, Dict[str, Any]]:
             item = updated.get(lid, {})
             ok = item.get("statusCode") in (200, 204)
             outcome[lid] = {"ok": ok, "rate": wanted[lid], "error": "" if ok else _error_text(item)}
+
+    failed = [lid for lid, result in outcome.items() if not result["ok"]]
+    if failed:
+        # eBay allows a listing in one cost-per-sale campaign only. Say which one has it.
+        try:
+            elsewhere = ads_elsewhere()
+        except Exception:
+            elsewhere = {}
+        for lid in failed:
+            if lid in elsewhere:
+                outcome[lid]["error"] = (
+                    "already promoted at {rate:.1f}% in your Seller Hub campaign '{campaign}'. "
+                    "Change it there.".format(**elsewhere[lid]))
     return outcome
 
 
@@ -152,8 +165,36 @@ def current_ads() -> Dict[str, float]:
     """{listing_id: ad rate} for everything in the CardFlow campaign."""
     if not find_campaign():
         return {}
+    return _campaign_ads(campaign_id())
+
+
+def ads_elsewhere() -> Dict[str, Dict[str, Any]]:
+    """{listing_id: {"rate", "campaign"}} for ads in campaigns made outside CardFlow.
+
+    Only cost-per-sale campaigns that have not ended: those are the ones that stop a
+    listing being promoted from here.
+    """
+    found: Dict[str, Dict[str, Any]] = {}
+    offset = 0
+    while True:
+        body = _json(ebay_request("GET", MARKETING_URL + "/ad_campaign",
+                                  params={"limit": 100, "offset": offset}, timeout=30))
+        for campaign in body.get("campaigns") or []:
+            funding = campaign.get("fundingStrategy") or {}
+            if (campaign.get("campaignName") == CAMPAIGN_NAME
+                    or campaign.get("campaignStatus") in ("ENDED", "ENDING_SOON", "DELETED")
+                    or funding.get("fundingModel") != "COST_PER_SALE"):
+                continue
+            for listing_id, rate in _campaign_ads(campaign["campaignId"]).items():
+                found[listing_id] = {"rate": rate, "campaign": campaign.get("campaignName", "")}
+        offset += 100
+        if offset >= int(body.get("total") or 0):
+            return found
+
+
+def _campaign_ads(campaign: str) -> Dict[str, float]:
     ads: Dict[str, float] = {}
-    url = "{}/ad_campaign/{}/ad".format(MARKETING_URL, campaign_id())
+    url = "{}/ad_campaign/{}/ad".format(MARKETING_URL, campaign)
     offset = 0
     while True:
         body = _json(ebay_request("GET", url, params={"limit": 500, "offset": offset}, timeout=30))
