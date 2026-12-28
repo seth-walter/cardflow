@@ -109,6 +109,9 @@ SOLDCOMPS_OFFER_MODE = os.getenv("SOLDCOMPS_OFFER_MODE", "include").strip().lowe
 # second search when there are any. 0 turns it off, and offers are then ignored.
 SOLDCOMPS_REAL_OFFERS_FROM = float(os.getenv("SOLDCOMPS_REAL_OFFERS_FROM", "40"))
 
+# compsapi.com, on trial: only tools/compare_comps.py uses it, never pricing.
+COMPSAPI_KEY = os.getenv("COMPSAPI_KEY", "")
+
 # A scanned card skips the paid sold search when at least this many live copies match it
 # exactly and three quarters of them ask under this price. 0 always does the sold search.
 CHEAP_ASKS_UNDER = float(os.getenv("CHEAP_ASKS_UNDER", "15"))
