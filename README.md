@@ -111,6 +111,8 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
   only when the amount really paid is known.
 - **Cheap cards cost nothing to price.** When most live copies ask under
   `CHEAP_ASKS_UNDER`, the paid sold search is skipped and the card goes to auction.
+- **Searches go to new cards.** The Repricer and Promote pages price live listings from
+  saved sales and free asking prices. A picker there lets you spend searches when you want.
 - **NEEDS PRICE REVIEW flag** on thin or wildly spread comps, or an unsure card ID. Bulk
   publish skips flagged cards until you've looked at them.
 - **One-click comp links** to eBay sold listings, PriceCharting or SportsCardsPro for every card.
@@ -463,6 +465,7 @@ The ones people usually change:
 | `CDP_TEMPLATE_PATH` | `config/cdp_template.csv` | Card Dealer Pro's import template, for exact export columns |
 | `MIN_OFFER_RATIO` | `0.20` | Best Offers below this share of price are auto-declined |
 | `CHEAP_ASKS_UNDER` | `15` | Skip the paid sold search when most live copies ask under this (`0` = never) |
+| `SAVED_SALES_MAX_AGE_DAYS` | `30` | Repricer and Promote reuse saved sales up to this old instead of spending a search |
 | `SOLDCOMPS_REAL_OFFERS_FROM` | `40` | sold-comps.com only: look up real accepted-offer prices on cards asking this much or more; can use a second search (`0` = off) |
 | `SOLDCOMPS_OFFER_MODE` | `include` | Count accepted Best Offers as comps: `include`, `exclude`, `prefer` |
 | `MIN_COMPS_FOR_CONFIDENCE` | `3` | Fewer comps than this flags NEEDS PRICE REVIEW |

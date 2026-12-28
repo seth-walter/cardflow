@@ -252,6 +252,12 @@ def trim_item(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 
+def saved(keyword: str) -> bool:
+    """Whether a search from the last SOLDCOMPS_CACHE_DAYS is on disk for this card."""
+    entry = _load_cache().get("{}|{}d".format(keyword.strip().lower(), settings.SOLDCOMPS_DAYS))
+    return bool(entry) and _fresh(entry)
+
+
 def status() -> Dict[str, Any]:
     """For the UI: searches left this month (None until one is made) and any problem."""
     on = bool(settings.SOLDCOMPS_API_KEY)

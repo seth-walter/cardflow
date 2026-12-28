@@ -13,6 +13,7 @@ import json
 import os
 import re
 import time
+from datetime import datetime, timedelta
 from statistics import median
 from typing import Any, Dict, List, Optional
 
@@ -201,10 +202,12 @@ def cheap_asks(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     minimum anyway. Anything that might be a hit, or might not be the card we think it
     is, always gets the full lookup. So does the Repricer, which needs a real price.
     """
+    if card_data.get("existing_listing"):
+        return None
     limit = settings.CHEAP_ASKS_UNDER
     query = build_comp_query(card_data)
-    if (limit <= 0 or not query.strip() or card_data.get("comp_query_override")
-            or card_data.get("identity_review") or value_signals(card_data, query)):
+    if (limit <= 0 or not query.strip() or card_data.get("identity_review")
+            or value_signals(card_data, query)):
         return None
     prices = matching_asks(query)
     if len(prices) < settings.CHEAP_ASKS_MIN or percentile(prices, 0.75) >= limit:
@@ -228,6 +231,46 @@ def wants_real_offers(card_data: Dict[str, Any], query: str) -> bool:
     return not prices or median(prices) >= settings.SOLDCOMPS_REAL_OFFERS_FROM
 
 
+def may_search(card_data: Dict[str, Any]) -> bool:
+    """Whether this card may use a paid search: new cards always, live listings if asked."""
+    return not card_data.get("existing_listing") or bool(card_data.get("paid_search"))
+
+
+def saved_sales(card_data: Dict[str, Any],
+                max_age_days: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    """Sold price from an earlier CompsAPI or SoldComps search. Never makes a new one.
+
+    As a pricing source it only serves live listings: a new card gets a fresh search.
+    """
+    if max_age_days is None:
+        if may_search(card_data):
+            return None
+        max_age_days = settings.SAVED_SALES_MAX_AGE_DAYS
+    query = build_comp_query(card_data)
+    if not query.strip():
+        return None
+    for name, service in (("compsapi", compsapi_service), ("soldcomps", soldcomps_service)):
+        entry = soldcomps_service._load_cache(service.CACHE_PATH).get(
+            compsapi_service.cache_key(query))
+        try:
+            fetched = datetime.strptime(entry["fetched_at"], "%Y-%m-%dT%H:%M:%S")
+        except (KeyError, TypeError, ValueError):
+            continue
+        if datetime.utcnow() - fetched > timedelta(days=max_age_days):
+            continue
+        summary = (soldcomps_service.summarise(entry["items"], query,
+                                               essential_name_terms(card_data))
+                   if entry.get("items") else entry.get("summary"))
+        if summary and summary.get("price"):
+            day = entry["fetched_at"][:10]
+            return _quote("{} (cached {})".format(name, day), "sold", summary["price"],
+                          low=summary.get("low"), high=summary.get("high"),
+                          count=summary.get("count"),
+                          detail="{} eBay sale(s), looked up {}".format(
+                              summary.get("count"), day))
+    return None
+
+
 def compsapi(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Median of real eBay completed sales for this card, from compsapi.com.
 
@@ -235,7 +278,7 @@ def compsapi(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     spread instead of having to trust a single aggregated number.
     """
     query = build_comp_query(card_data)
-    if not query.strip() or not settings.COMPSAPI_KEY:
+    if not query.strip() or not settings.COMPSAPI_KEY or not may_search(card_data):
         return None
     return _sales_quote("compsapi", compsapi_service.fetch_sold(
         query, required_terms=essential_name_terms(card_data)))
@@ -245,7 +288,7 @@ def soldcomps(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The same from sold-comps.com, only when CompsAPI could not answer."""
     query = build_comp_query(card_data)
     if (not query.strip() or not settings.SOLDCOMPS_API_KEY
-            or compsapi_service.answered(query)):
+            or not may_search(card_data) or compsapi_service.answered(query)):
         return None
     return _sales_quote("soldcomps", fetch_sold(
         query, required_terms=essential_name_terms(card_data),
@@ -447,5 +490,5 @@ def _load_own_sales() -> List[Dict[str, Any]]:
 
 # Highest trust first: the first source that answers with a price wins.
 # cheap_asks is not a sold price: it stops an obviously cheap card using a paid search.
-SOLD_SOURCES = [own_sales, tcgplayer_market, onepiece_market, cheap_asks, compsapi,
-                soldcomps, pricecharting]
+SOLD_SOURCES = [own_sales, tcgplayer_market, onepiece_market, saved_sales, cheap_asks,
+                compsapi, soldcomps, pricecharting]

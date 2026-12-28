@@ -47,40 +47,9 @@ def rules() -> Dict[str, float]:
 
 def cached_sold_value(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Sold-comp quote from the saved CompsAPI or SoldComps searches, never the API."""
-    from services import compsapi, soldcomps
-    for name, path in (("compsapi", compsapi.CACHE_PATH), ("soldcomps", soldcomps.CACHE_PATH)):
-        quote = _cached_quote(card_data, name, path)
-        if quote:
-            return quote
-    return None
+    from services.price_sources import saved_sales
 
-
-def _cached_quote(card_data: Dict[str, Any], name: str, path: str) -> Optional[Dict[str, Any]]:
-    from services import soldcomps
-    from services.price_sources import _quote, essential_name_terms
-
-    query = build_comp_query(card_data)
-    if not query.strip():
-        return None
-    entry = soldcomps._load_cache(path).get(
-        "{}|{}d".format(query.strip().lower(), settings.SOLDCOMPS_DAYS))
-    if not entry:
-        return None
-    try:
-        fetched = datetime.strptime(entry["fetched_at"], STAMP)
-    except (KeyError, TypeError, ValueError):
-        return None
-    if datetime.utcnow() - fetched > timedelta(days=settings.MARKDOWN_COMP_MAX_AGE_DAYS):
-        return None
-
-    summary = (soldcomps.summarise(entry["items"], query, essential_name_terms(card_data))
-               if entry.get("items") else entry.get("summary"))
-    if not summary or not summary.get("price"):
-        return None
-    return _quote("{} (cached {})".format(name, entry["fetched_at"][:10]), "sold",
-                  summary["price"], low=summary.get("low"), high=summary.get("high"),
-                  count=summary.get("count"),
-                  detail="{} eBay sale(s)".format(summary.get("count")))
+    return saved_sales(card_data, max_age_days=settings.MARKDOWN_COMP_MAX_AGE_DAYS)
 
 
 def sold_value(listing: Dict[str, Any]) -> Optional[Dict[str, Any]]:

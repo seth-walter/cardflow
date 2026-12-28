@@ -57,6 +57,7 @@ def stub_price(price, basis="sold", needs_review=False, count=6):
                 "review_reasons": ["stubbed"] if needs_review else [],
                 "detail": "stubbed comps", "url": "", "query_used": ""}
     reprice.get_price_estimate = _estimate
+    reprice.price_sources.matching_asks = lambda query: [price] * 3
 
 
 def main():

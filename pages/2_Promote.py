@@ -158,13 +158,16 @@ if state["promote_listings"] and not state["promote_priced"]:
         check_cols[0].markdown(
             "**Check prices first for better advice.** A card priced well above its sold "
             "median needs a price cut, not an ad.")
+        with check_cols[0]:
+            paid_keys = ui.paid_search_picker(rows, "promote_paid")
         if check_cols[1].button("Check prices for these {} listing(s)".format(len(rows)),
                                 use_container_width=True,
-                                help="Looks up sold comps for each listing. Read-only."):
+                                help="Compares each listing with sold prices. Read-only."):
             bar = st.progress(0.0, text="Pricing...")
             priced = suggest_for_listings(
                 rows, workers=workers,
-                on_progress=lambda done, total: bar.progress(done / max(total, 1)))
+                on_progress=lambda done, total: bar.progress(done / max(total, 1)),
+                paid_keys=paid_keys)
             state["promote_priced"] = {
                 (row.get("offer_id") or row.get("listing_id") or ""): row.get("price_data") or {}
                 for row in priced

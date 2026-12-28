@@ -143,6 +143,61 @@ def main():
           price("2025 Topps Chrome Maxey Gold") == ("soldcomps", 30.0), calls)
     price("2025 Topps Chrome Jeanty Gold")
     check("and stops asking for a while", calls == ["backup"], calls)
+    print("\nPaid searches are kept for new cards")
+    from core import reprice
+    from services import pricing_service
+    compsapi._paused_until = 0.0
+    listing = {"offer_id": "O1", "listing_id": "1", "title": one, "price": 60.0}
+    fresh = {"offer_id": "O2", "listing_id": "2", "price": 20.0,
+             "title": "2025 Topps Chrome Egbuka Leather"}
+    reprice.days_since = lambda key: None
+    pricing_service.price_sources.ebay_browse_search = lambda *a, **k: []
+    del calls[:]
+    row1, row2 = reprice.suggest_for_listings([listing, fresh], workers=1)
+    check("live listing priced from the saved search", row1["suggested"] == 10.0
+          and row1["basis"] == "sold", row1["price_data"])
+    check("live listing with nothing saved spends nothing", calls == [], calls)
+    check("and keeps its price when nothing matches", row2["delta"] == 0
+          and row2["basis"] == "none", row2["price_data"])
+
+    def shelf(*rows):
+        price_sources._asks_kept.clear()
+        price_sources.ebay_browse_search = lambda *a, **k: [
+            {"title": t, "price": {"value": str(p)}} for t, p in rows]
+
+    shelf(*[("2025 Topps Chrome Egbuka base", p) for p in (2, 3, 4)])
+    check("cheaper versions never set the price",
+          reprice.suggest_for_listing(fresh)["delta"] == 0)
+    shelf(*[(fresh["title"], p) for p in (14, 15, 16)])
+    check("copies of the exact card do", reprice.suggest_for_listing(fresh)["suggested"] == 15.0)
+    shelf()
+    pick = reprice.pick_paid_searches([listing, fresh], 0)
+    check("count leaves out this week's searches",
+          pick == {"keys": {"O1", "O2"}, "searches": 1}, pick)
+    check("price floor respected",
+          reprice.pick_paid_searches([listing, fresh], 50)["keys"] == {"O1"})
+    reprice.days_since = lambda key: 3
+    check("recently repriced cards are not paid for",
+          not reprice.pick_paid_searches([listing, fresh], 0, 14)["keys"])
+    state["reply"] = sales(fresh["title"], 20, 22, 24)
+    paid = reprice.suggest_for_listings([fresh], workers=1, paid_keys={"O2"})[0]
+    check("searched when asked to", calls == ["main"] and paid["suggested"] == 22.0, calls)
+
+    old = soldcomps._load_cache(compsapi.CACHE_PATH)
+    old[compsapi.cache_key(one)]["fetched_at"] = "2026-01-01T00:00:00"
+    soldcomps._save_cache(old, compsapi.CACHE_PATH)
+    check("old saved sales are not reused", price_sources.saved_sales(
+        {"existing_listing": True, "comp_query_override": one}) is None)
+
+    from concurrent.futures import ThreadPoolExecutor
+    twin = "2025 Topps Chrome Twin Copy Gold"
+    state["reply"] = sales(twin, 5, 6, 7)
+    del calls[:]
+    with ThreadPoolExecutor(3) as pool:
+        got = list(pool.map(lambda _: compsapi.fetch_sold(twin)["price"], range(3)))
+    check("copies scanned together share one search",
+          calls == ["main"] and got == [6.0] * 3, (calls, got))
+
     settings.COMPSAPI_KEY = ""
     check("no key: backup alone, no warning",
           price("2025 Topps Chrome Egbuka Gold") == ("soldcomps", 30.0)

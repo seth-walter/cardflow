@@ -25,6 +25,7 @@ PAUSE_AFTER_REFUSAL = 600   # stop asking for a while once the service says no
 LONGEST_WAIT = 30           # seconds to wait out the per-minute limit (10 on the free plan)
 
 _cache_lock = threading.Lock()
+_search_locks: Dict[str, threading.Lock] = {}
 _usage: Dict[str, int] = {}
 _problem = ""
 _paused_until = 0.0
@@ -130,6 +131,15 @@ def status() -> Dict[str, Any]:
 
 def fetch_sold(keyword: str,
                required_terms: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
+    """Sold summary for a card. Two copies in a stack wait for, and share, one search."""
+    with _cache_lock:
+        lock = _search_locks.setdefault(cache_key(keyword), threading.Lock())
+    with lock:
+        return _fetch_sold(keyword, required_terms)
+
+
+def _fetch_sold(keyword: str,
+                required_terms: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
     """Summary of completed sales, or None when there is no usable price.
 
     answered() tells "looked and found nothing" apart from "could not look".

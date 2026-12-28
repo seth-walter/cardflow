@@ -113,6 +113,10 @@ SOLDCOMPS_REAL_OFFERS_FROM = float(os.getenv("SOLDCOMPS_REAL_OFFERS_FROM", "40")
 # backup. The SOLDCOMPS_* filter settings above (days, cache, relevance) apply to both.
 COMPSAPI_KEY = os.getenv("COMPSAPI_KEY", "")
 
+# Paid searches are for new cards. Listings already on eBay are repriced from saved
+# searches up to this many days old, then free asking prices, unless you choose to pay.
+SAVED_SALES_MAX_AGE_DAYS = int(os.getenv("SAVED_SALES_MAX_AGE_DAYS", "30"))
+
 # A scanned card skips the paid sold search when at least this many live copies match it
 # exactly and three quarters of them ask under this price. 0 always does the sold search.
 CHEAP_ASKS_UNDER = float(os.getenv("CHEAP_ASKS_UNDER", "15"))

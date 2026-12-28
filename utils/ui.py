@@ -17,6 +17,8 @@ from typing import Iterable, Optional, Sequence, Tuple
 
 import streamlit as st
 
+from config import settings
+
 # Pill colours, by meaning rather than by page.
 PILL_KINDS = ("ok", "info", "warn", "bad", "muted", "accent")
 
@@ -237,3 +239,31 @@ def empty_state(title: str, body: str = "") -> None:
 def row(cells: Sequence[str]) -> str:
     """HTML for one compact list row. Wrap the stretchy cell in <span class="cf-grow">."""
     return '<div class="cf-row">{}</div>'.format("".join(cells))
+
+
+def paid_search_picker(listings, key: str, cooldown_days: float = 0) -> set:
+    """Choose which live listings may use paid sold searches. None, unless changed.
+
+    Returns the listing keys to hand to suggest_for_listings(paid_keys=...).
+    """
+    from core.reprice import pick_paid_searches
+
+    picks = {"none": {"keys": set(), "searches": 0},
+             "dear": pick_paid_searches(listings, 50, cooldown_days),
+             "all": pick_paid_searches(listings, 0, cooldown_days)}
+    names = {"none": "None (free)", "dear": "Cards $50 and up",
+             "all": "Every listing"}
+
+    def label(choice):
+        count = picks[choice]["searches"]
+        if choice == "none":
+            return names[choice]
+        return "{} ({} search{})".format(names[choice], count, "" if count == 1 else "es")
+
+    choice = st.selectbox(
+        "Paid sold searches", list(names), format_func=label, key=key,
+        help="Your monthly searches are best spent on new cards. For free, each listing is "
+             "priced from sales saved in the last {} days, or from live asking prices, "
+             "which never justify a raise. Cards searched in the last week cost nothing "
+             "to include.".format(settings.SAVED_SALES_MAX_AGE_DAYS))
+    return picks[choice]["keys"]

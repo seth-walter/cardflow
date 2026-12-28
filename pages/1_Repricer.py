@@ -32,7 +32,7 @@ from utils import notices
 from utils import ui
 
 ui.setup_page("Repricer", "💲",
-              "Compare each live listing against fresh comps and update the ones that "
+              "Compare each live listing against sold prices and update the ones that "
               "have drifted. Nothing changes on eBay until you tick a listing and confirm.")
 
 
@@ -163,10 +163,11 @@ with actions:
         bar.empty()
 
     if state["listings"]:
+        paid_keys = ui.paid_search_picker(state["listings"], "repricer_paid", cooldown)
         if st.button("Get suggested prices ({})".format(len(state["listings"])),
                      type="primary" if not state["priced"] else "secondary",
                      use_container_width=True,
-                     help="Looks up fresh comps for every loaded listing and works out a "
+                     help="Compares every loaded listing with sold prices and works out a "
                           "suggested price. Read-only: nothing on eBay changes."):
             bar = st.progress(0.0, text="Pricing...")
             started = time.time()
@@ -174,6 +175,7 @@ with actions:
                 state["listings"], workers=workers,
                 on_progress=lambda done, total: bar.progress(
                     done / max(total, 1), text="Priced {}/{}".format(done, total)),
+                paid_keys=paid_keys,
             )
             bar.empty()
             notices.clear("load")
@@ -193,7 +195,7 @@ if not state["listings"]:
 if not state["priced"]:
     ui.empty_state("{} live listing(s) loaded".format(len(state["listings"])),
                    "Press Get suggested prices in the sidebar to compare each one against "
-                   "fresh comps.")
+                   "sold prices.")
     st.stop()
 
 CARD_CATEGORIES = {SPORTS_CATEGORY[0], NON_SPORT_CATEGORY[0], TCG_CATEGORY[0]}
@@ -302,7 +304,8 @@ with price_tab:
                 badges = [("{:+.0f}%".format(row["delta_pct"]),
                            "ok" if row["delta"] > 0 else "bad"),
                           ("sold comps", "info") if row.get("basis") == "sold"
-                          else ("asking prices", "warn")]
+                          else ("asking prices", "warn") if row.get("basis") == "ask"
+                          else ("no comps", "muted")]
                 if row.get("stale"):
                     badges.append(("sitting {:.0f}d".format(row["days_sitting"]), "accent"))
                 if row.get("auction_pick"):

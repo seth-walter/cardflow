@@ -151,8 +151,11 @@ def main():
           sources.cheap_asks(dict(card, variant="Autograph")) is None)
     check("unsure identity is never skipped",
           sources.cheap_asks(dict(card, identity_review=["maybe a parallel"])) is None)
-    check("Repricer is never skipped",
-          sources.cheap_asks({"comp_query_override": "2025 Topps Chrome Will Howard 321"}) is None)
+    titled = dict(card, comp_query_override="2025 Topps Chrome Will Howard 321")
+    check("scanned card, priced by its title, is skipped too",
+          sources.cheap_asks(titled) is not None)
+    check("live listing never uses the shortcut",
+          sources.cheap_asks(dict(titled, existing_listing=True)) is None)
     check("base-card asks never settle a parallel",
           sources.cheap_asks(dict(card, variant="Gold Refractor")) is None)
     asks(2, 3, 40, 50)

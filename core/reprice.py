@@ -7,9 +7,13 @@ sources, same confidence rules, same review flag.
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from statistics import median
 from typing import Any, Dict, List, Optional
 
+from config import settings
+from core.listing_builder import build_comp_query
 from core.reprice_history import days_since
+from services import compsapi, price_sources, soldcomps
 from services.pricing_service import get_price_estimate
 
 # eBay aspect -> the card_data field the pricing layer reads.
@@ -81,15 +85,73 @@ def card_data_from_listing(listing: Dict[str, Any]) -> Dict[str, Any]:
     # card and a $12 one.
     card_data["comp_query_override"] = listing.get("title", "")
 
+    card_data["existing_listing"] = True
+
     return card_data
 
 
-def suggest_for_listing(listing: Dict[str, Any]) -> Dict[str, Any]:
-    """Current price against a freshly computed one, with the reasoning attached."""
+def pick_paid_searches(listings: List[Dict[str, Any]], min_price: float,
+                       cooldown_days: float = 0) -> Dict[str, Any]:
+    """Which live listings get a paid sold search, and how many searches that takes.
+
+    Skips cards under `min_price` and ones repriced within `cooldown_days` (the Repricer
+    hides those anyway). Ones searched in the last week are picked but cost nothing.
+    """
+    keys, searches = set(), set()
+    for listing in listings:
+        if float(listing.get("price") or 0) < min_price:
+            continue
+        key = listing_key(listing)
+        repriced = days_since(key)
+        if cooldown_days and repriced is not None and repriced < cooldown_days:
+            continue
+        keys.add(key)
+        query = build_comp_query(card_data_from_listing(listing))
+        searched = compsapi.answered if settings.COMPSAPI_KEY else soldcomps.saved
+        if not searched(query):
+            searches.add(query.strip().lower())
+    return {"keys": keys, "searches": len(searches)}
+
+
+def listing_key(listing: Dict[str, Any]) -> str:
+    return listing.get("offer_id") or "item" + str(listing.get("listing_id", ""))
+
+
+def _exact_or_keep(price_data: Dict[str, Any], card_data: Dict[str, Any],
+                   current) -> Dict[str, Any]:
+    """With no sold price, only live copies of this exact card may move a live listing.
+
+    The general asking-price search loosens until something matches, which for a
+    numbered card is usually a cheaper version. Without a real match the price stays.
+    """
+    if price_data.get("basis") == "sold" or not current:
+        return price_data
+    try:
+        asks = price_sources.matching_asks(build_comp_query(card_data))
+    except Exception:
+        asks = []
+    if len(asks) >= settings.CHEAP_ASKS_MIN:
+        return dict(price_data, estimated_price=round(
+                        median(asks) * settings.ASK_TO_SOLD_FACTOR, 2),
+                    low=min(asks), high=max(asks), count=len(asks),
+                    detail="{} live copies of this card".format(len(asks)))
+    return dict(price_data, source="kept", basis="none", estimated_price=float(current),
+                low=None, high=None, count=0, needs_review=True,
+                review_reasons=["no saved sales, and too few live copies of this exact card"],
+                detail="current price kept: nothing to compare with")
+
+
+def suggest_for_listing(listing: Dict[str, Any], paid: bool = False) -> Dict[str, Any]:
+    """Current price against a newly computed one, with the reasoning attached.
+
+    Uses saved sales and free asking prices only, unless `paid`.
+    """
     card_data = card_data_from_listing(listing)
+    card_data["paid_search"] = paid
 
     try:
-        price_data = get_price_estimate(card_data)
+        price_data = _exact_or_keep(get_price_estimate(card_data), card_data,
+                                    listing.get("price"))
     except Exception as exc:
         return dict(listing, error=str(exc), suggested=None, delta=None, delta_pct=None)
 
@@ -103,8 +165,7 @@ def suggest_for_listing(listing: Dict[str, Any]) -> Dict[str, Any]:
 
     return dict(
         listing,
-        repriced_days_ago=days_since(
-            listing.get("offer_id") or "item" + str(listing.get("listing_id", ""))),
+        repriced_days_ago=days_since(listing_key(listing)),
         card_data=card_data,
         price_data=price_data,
         suggested=suggested,
@@ -120,13 +181,15 @@ def suggest_for_listing(listing: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def suggest_for_listings(listings: List[Dict[str, Any]], workers: int = 6,
-                         on_progress=None) -> List[Dict[str, Any]]:
-    """Price a batch of listings in parallel; each one hits the comp sources."""
+                         on_progress=None, paid_keys=()) -> List[Dict[str, Any]]:
+    """Price a batch of listings in parallel. Only `paid_keys` may use paid searches."""
     results: List[Dict[str, Any]] = []
     total = len(listings)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for index, row in enumerate(pool.map(suggest_for_listing, listings), start=1):
+        for index, row in enumerate(pool.map(
+                lambda row: suggest_for_listing(row, listing_key(row) in paid_keys),
+                listings), start=1):
             results.append(row)
             if on_progress:
                 on_progress(index, total)
