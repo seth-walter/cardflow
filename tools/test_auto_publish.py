@@ -81,6 +81,7 @@ def main():
     check("a plain cheap card still auctions", plan["format"] == "AUCTION", plan)
 
     print("\n4. Sold price cross-checked against live asks")
+    settings.COMPSAPI_KEY = ""
     settings.SOLDCOMPS_API_KEY = ""
     settings.PRICECHARTING_TOKEN = ""
     sources.OWN_SALES_PATH = str(Path(tempfile.mkdtemp()) / "none.json")

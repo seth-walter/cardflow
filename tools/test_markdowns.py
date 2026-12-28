@@ -201,7 +201,7 @@ check("row repriced since plan built is refused", not again[0]["ok"] and not cal
 
 # ---- cached sold value never calls the API
 import requests  # noqa: E402
-from services import soldcomps  # noqa: E402
+from services import compsapi, soldcomps  # noqa: E402
 from config import settings  # noqa: E402
 
 
@@ -212,6 +212,7 @@ def no_network(*args, **kwargs):
 real_get = requests.get
 requests.get = no_network
 soldcomps.CACHE_PATH = os.path.join(tmp, "sc.json")
+compsapi.CACHE_PATH = os.path.join(tmp, "ca.json")
 try:
     check("no cache entry -> None, no request",
           ms.cached_sold_value({"comp_query_override": TITLE}) is None)
@@ -223,6 +224,12 @@ try:
             "summary": {"price": 12.5, "low": 10, "high": 15, "count": 6}}}, handle)
     q = ms.cached_sold_value({"comp_query_override": TITLE})
     check("20-day-old cache entry still used for the floor", q and q["price"] == 12.5)
+    with open(compsapi.CACHE_PATH, "w", encoding="utf-8") as handle:
+        json.dump({compsapi.cache_key(query): {
+            "fetched_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S"),
+            "summary": {"price": 11.0, "low": 10, "high": 12, "count": 6}}}, handle)
+    q = ms.cached_sold_value({"comp_query_override": TITLE})
+    check("a saved CompsAPI search comes first", q and q["price"] == 11.0)
 finally:
     requests.get = real_get
 

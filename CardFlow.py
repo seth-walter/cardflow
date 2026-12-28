@@ -18,7 +18,8 @@ import streamlit as st
 from config import settings
 from core.batch_processor import ensure_card_category, reupload_rotated_images
 from core.listing_builder import apply_title_to_description, build_comp_query
-from services import gemini_service, soldcomps
+from services import gemini_service
+from services.price_sources import sold_search_status
 from services.card_aspects import match_title_year
 from utils import notices, ui
 from utils.text_utils import ebay_safe
@@ -347,12 +348,9 @@ if settings.COLLX_UNDER > 0:
         settings.COLLX_UNDER))
 ui.stats(tiles, helps)
 
-comps_status = soldcomps.status()
-if comps_status["problem"]:
-    st.warning(ui.md(comps_status["problem"]))
-elif comps_status["remaining"] is not None:
-    st.caption("eBay sold searches left this month: {:,} of {:,}, not counting any credits "
-               "you bought.".format(comps_status["remaining"], comps_status["limit"] or 0))
+comps_status = sold_search_status()
+if comps_status["text"]:
+    (st.warning if comps_status["warn"] else st.caption)(ui.md(comps_status["text"]))
 
 if stats["total"]:
     st.progress(min(1.0, stats["total"] / float(stats["max_cards"])))
@@ -577,6 +575,9 @@ def render_card_details(card_id: str) -> None:
     source_label = {
         "own_sales": "your own past sales",
         "tcgplayer_market": "TCGplayer market (sold)",
+        "compsapi": "real eBay sales",
+        "soldcomps": "real eBay sales (backup source)",
+        "cheap_asks": "eBay asking prices",
         "pricecharting": "PriceCharting (sold)",
         "sportscardspro": "SportsCardsPro (sold)",
         "ebay_active": "eBay asking prices",

@@ -80,7 +80,7 @@ ASK_TO_SOLD_FACTOR = float(os.getenv("ASK_TO_SOLD_FACTOR", "1.0"))
 MIN_COMPS_FOR_CONFIDENCE = int(os.getenv("MIN_COMPS_FOR_CONFIDENCE", "3"))
 MAX_SPREAD_RATIO = float(os.getenv("MAX_SPREAD_RATIO", "2.5"))
 
-# SoldComps (sold-comps.com): real eBay completed sales via a third-party API.
+# SoldComps (sold-comps.com), the backup to CompsAPI below: real eBay completed sales via a third-party API.
 SOLDCOMPS_API_KEY = os.getenv("SOLDCOMPS_API_KEY", "")
 SOLDCOMPS_DAYS = int(os.getenv("SOLDCOMPS_DAYS", "90"))
 SOLDCOMPS_CACHE_DAYS = int(os.getenv("SOLDCOMPS_CACHE_DAYS", "7"))
@@ -109,7 +109,8 @@ SOLDCOMPS_OFFER_MODE = os.getenv("SOLDCOMPS_OFFER_MODE", "include").strip().lowe
 # second search when there are any. 0 turns it off, and offers are then ignored.
 SOLDCOMPS_REAL_OFFERS_FROM = float(os.getenv("SOLDCOMPS_REAL_OFFERS_FROM", "40"))
 
-# compsapi.com, on trial: only tools/compare_comps.py uses it, never pricing.
+# compsapi.com: real eBay completed sales, the main sold-price source. SoldComps is the
+# backup. The SOLDCOMPS_* filter settings above (days, cache, relevance) apply to both.
 COMPSAPI_KEY = os.getenv("COMPSAPI_KEY", "")
 
 # A scanned card skips the paid sold search when at least this many live copies match it

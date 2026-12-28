@@ -20,6 +20,7 @@ import requests
 
 from config import settings
 from core.listing_builder import build_comp_query, is_tcg_card
+from services import compsapi as compsapi_service, soldcomps as soldcomps_service
 from services.card_aspects import clean_text, is_non_sport_card
 from services.ebay_browse import ebay_browse_search, summarize_comps
 from services.soldcomps import GRADED, fetch_sold, percentile, tokens
@@ -227,18 +228,56 @@ def wants_real_offers(card_data: Dict[str, Any], query: str) -> bool:
     return not prices or median(prices) >= settings.SOLDCOMPS_REAL_OFFERS_FROM
 
 
-def soldcomps(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Median of real eBay completed sales for this card.
+def compsapi(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Median of real eBay completed sales for this card, from compsapi.com.
 
-    The only source that reports individual sales, so the confidence gate gets a genuine
-    comp count and spread instead of having to trust a single aggregated number.
+    It reports individual sales, so the confidence gate gets a genuine comp count and
+    spread instead of having to trust a single aggregated number.
     """
     query = build_comp_query(card_data)
-    if not query.strip() or not settings.SOLDCOMPS_API_KEY:
+    if not query.strip() or not settings.COMPSAPI_KEY:
         return None
+    return _sales_quote("compsapi", compsapi_service.fetch_sold(
+        query, required_terms=essential_name_terms(card_data)))
 
-    summary = fetch_sold(query, required_terms=essential_name_terms(card_data),
-                         real_offers=wants_real_offers(card_data, query))
+
+def soldcomps(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The same from sold-comps.com, only when CompsAPI could not answer."""
+    query = build_comp_query(card_data)
+    if (not query.strip() or not settings.SOLDCOMPS_API_KEY
+            or compsapi_service.answered(query)):
+        return None
+    return _sales_quote("soldcomps", fetch_sold(
+        query, required_terms=essential_name_terms(card_data),
+        real_offers=wants_real_offers(card_data, query)))
+
+
+def sold_search_status() -> Dict[str, Any]:
+    """One line for the main page about the paid sold searches, and whether to warn."""
+    main, backup = compsapi_service.status(), soldcomps_service.status()
+    if main["on"]:
+        if not main["problem"]:
+            text = ""
+            if main["remaining"] is not None:
+                text = "eBay sold searches left this month: {:,} of {:,}.".format(
+                    main["remaining"], main["limit"] or 0)
+            return {"warn": False, "text": text}
+        if backup["on"] and not backup["problem"]:
+            return {"warn": True, "text": main["problem"]
+                    + " Prices are coming from the backup, sold-comps.com."}
+        return {"warn": True, "text": main["problem"] + " " + (
+            backup["problem"] or "Until that clears, prices come from other sources and "
+            "more cards will need your review.")}
+    if backup["problem"]:
+        return {"warn": True, "text": backup["problem"]}
+    text = ""
+    if backup["remaining"] is not None:
+        text = ("eBay sold searches left this month: {:,} of {:,}, not counting any credits "
+                "you bought.".format(backup["remaining"], backup["limit"] or 0))
+    return {"warn": False, "text": text}
+
+
+def _sales_quote(source: str, summary: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not summary:
         return None
 
@@ -252,7 +291,7 @@ def soldcomps(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         detail += ", latest {}".format(summary["latest_sale"])
 
     quote = _quote(
-        "soldcomps", "sold", summary["price"],
+        source, "sold", summary["price"],
         low=summary["low"], high=summary["high"], count=summary["count"],
         detail=detail,
     )
@@ -408,5 +447,5 @@ def _load_own_sales() -> List[Dict[str, Any]]:
 
 # Highest trust first: the first source that answers with a price wins.
 # cheap_asks is not a sold price: it stops an obviously cheap card using a paid search.
-SOLD_SOURCES = [own_sales, tcgplayer_market, onepiece_market, cheap_asks, soldcomps,
-                pricecharting]
+SOLD_SOURCES = [own_sales, tcgplayer_market, onepiece_market, cheap_asks, compsapi,
+                soldcomps, pricecharting]

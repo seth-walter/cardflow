@@ -41,6 +41,7 @@ class FakeResponse:
 def main():
     # Isolate the cache so a real one is never touched.
     sc.CACHE_PATH = str(Path(tempfile.mkdtemp()) / "cache.json")
+    settings.COMPSAPI_KEY = ""
     settings.SOLDCOMPS_API_KEY = "sc_test_key"
 
     print("\n1. Summarising real sold listings")
@@ -172,7 +173,7 @@ def main():
     order = [f.__name__ for f in sources.SOLD_SOURCES]
     check("free TCGplayer tried before paid quota",
           order.index("tcgplayer_market") < order.index("cheap_asks")
-          < order.index("soldcomps"), order)
+          < order.index("compsapi") < order.index("soldcomps"), order)
     check("tried before asking prices", "soldcomps" in order)
 
     settings.SOLDCOMPS_API_KEY = ""

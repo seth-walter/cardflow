@@ -1,6 +1,6 @@
-"""Real eBay completed sales, via sold-comps.com.
+"""Real eBay completed sales, via sold-comps.com. The backup to services/compsapi.py.
 
-This is the source the app was missing: individual sold listings rather than a derived
+Both give individual sold listings rather than a derived
 number, which means a price can be reported with how many sales it rests on, how far
 apart they were, and how recent they are.
 
@@ -41,18 +41,19 @@ GRADED = re.compile(
     r"|\b(?:gem\s*(?:mint|mt)|pristine)\s*10\b|\bgraded\b|\bslab(?:bed)?\b", re.I)
 
 
-def _load_cache() -> Dict[str, Any]:
+def _load_cache(path: str = "") -> Dict[str, Any]:
     try:
-        with open(CACHE_PATH, "r", encoding="utf-8") as handle:
+        with open(path or CACHE_PATH, "r", encoding="utf-8") as handle:
             return json.load(handle)
     except (OSError, ValueError):
         return {}
 
 
-def _save_cache(cache: Dict[str, Any]) -> None:
+def _save_cache(cache: Dict[str, Any], path: str = "") -> None:
+    path = path or CACHE_PATH
     try:
-        os.makedirs(os.path.dirname(CACHE_PATH), exist_ok=True)
-        with open(CACHE_PATH, "w", encoding="utf-8") as handle:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
             json.dump(cache, handle, indent=2, sort_keys=True)
     except OSError:
         pass

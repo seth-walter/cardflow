@@ -104,7 +104,7 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
 - **Sold comps first.** Prices come from sources in order of trust:
   1. your own past sales (pulled from eBay),
   2. TCG market prices (TCGplayer for Pokémon, the One Piece card database),
-  3. sold-comps.com (real completed eBay sales),
+  3. real completed eBay sales from compsapi.com, with sold-comps.com as the backup,
   4. PriceCharting / SportsCardsPro,
   5. current eBay asking prices, adjusted down by your own measured ask-to-sold ratio.
 - **Like for like.** Graded sales never price a raw card, and an accepted offer counts
@@ -221,7 +221,7 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
   (Best Offer floor and envelope/box shipping switch included), are recorded in the
   reprice history, and are listed under **Recent markdowns**. **Rebuild now** makes a
   fresh plan at any time.
-- Doesn't use your sold-comps.com quota: sold values come from its cache and your own
+- Doesn't use your sold searches: sold values come from saved searches and your own
   sales. Tune it with the `MARKDOWN_*` settings in `.env`.
 
 ---
@@ -236,7 +236,8 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
 | A **Google Gemini API key** (or an OpenAI key) | Yes | ~1.5¢ a card |
 | A **Cloudinary account** (hosts listing photos) | Yes | Free tier is plenty |
 | A document scanner that saves to a folder | No (you can upload photos) | |
-| sold-comps.com key (real sold prices) | Recommended | 100 lookups/month free, then $3 per 1,000 |
+| compsapi.com key (real sold prices) | Recommended | 100 searches/month free, or 5,000 for $9 a month |
+| sold-comps.com key (backup for the above) | No | 100 lookups/month free, then $3 per 1,000 |
 | PriceCharting API token | No | Paid |
 
 ---
@@ -352,9 +353,13 @@ venv/bin/python tools/ebay_setup.py              # Mac/Linux
 
 ### 8. Sold comps (recommended)
 
-Sign up at [sold-comps.com](https://sold-comps.com) (free, 100 lookups a month) and put
-the key in `SOLDCOMPS_API_KEY`. For more, buy pay-as-you-go credits there: $3 per 1,000,
-no subscription, and they never expire. Without it, prices come from asking prices and are
+Sign up at [compsapi.com](https://compsapi.com) (free, 100 searches a month; 5,000 for $9)
+and put the key in `COMPSAPI_KEY`.
+
+For a backup when it is down or out of searches, sign up at
+[sold-comps.com](https://sold-comps.com) (free, 100 lookups a month) and put the key in
+`SOLDCOMPS_API_KEY`. More there is pay-as-you-go: $3 per 1,000, no subscription, and the
+credits never expire. Either one works alone. Without both, prices come from asking prices and are
 flagged as estimates. Results are cached for a week, so rescanning the same card costs
 nothing.
 
@@ -411,7 +416,7 @@ to deal with cards that aren't selling.
   about $2.
 - **eBay:** normal selling fees. Promoted Listings charge only the ad rate you pick, and
   only when a promoted card sells.
-- **Cloudinary, sold-comps.com free tier, pokemontcg.io, optcgapi.com:** free.
+- **Cloudinary, compsapi.com and sold-comps.com free tiers, pokemontcg.io, optcgapi.com:** free.
 
 ---
 
@@ -458,7 +463,7 @@ The ones people usually change:
 | `CDP_TEMPLATE_PATH` | `config/cdp_template.csv` | Card Dealer Pro's import template, for exact export columns |
 | `MIN_OFFER_RATIO` | `0.20` | Best Offers below this share of price are auto-declined |
 | `CHEAP_ASKS_UNDER` | `15` | Skip the paid sold search when most live copies ask under this (`0` = never) |
-| `SOLDCOMPS_REAL_OFFERS_FROM` | `40` | Look up real accepted-offer prices on cards asking this much or more; can use a second search (`0` = off) |
+| `SOLDCOMPS_REAL_OFFERS_FROM` | `40` | sold-comps.com only: look up real accepted-offer prices on cards asking this much or more; can use a second search (`0` = off) |
 | `SOLDCOMPS_OFFER_MODE` | `include` | Count accepted Best Offers as comps: `include`, `exclude`, `prefer` |
 | `MIN_COMPS_FOR_CONFIDENCE` | `3` | Fewer comps than this flags NEEDS PRICE REVIEW |
 | `ASK_TO_SOLD_FACTOR` | `1.0` | Multiplier for asking-price estimates (set by `calibrate_prices.py`) |

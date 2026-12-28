@@ -3,8 +3,8 @@
 Lookups are kept cheap on purpose, because this runs every day over every sitting
 listing:
 
-- Sold-comp value comes from your own past sales and the sold-comps.com DISK CACHE only.
-  The free plan allows 100 requests a month; a daily job must never spend them.
+- Sold-comp value comes from your own past sales and the sold-search DISK CACHES only.
+  The free plans allow 100 requests a month each; a daily job must never spend them.
 - Competing live listings come from eBay's Browse API (free, generous daily limit).
 
 Nothing here changes a live listing except apply_markdowns(), which the Markdowns page
@@ -46,14 +46,23 @@ def rules() -> Dict[str, float]:
 # ---------------------------------------------------------------- inputs
 
 def cached_sold_value(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Sold-comp quote from the sold-comps.com disk cache, never the API."""
+    """Sold-comp quote from the saved CompsAPI or SoldComps searches, never the API."""
+    from services import compsapi, soldcomps
+    for name, path in (("compsapi", compsapi.CACHE_PATH), ("soldcomps", soldcomps.CACHE_PATH)):
+        quote = _cached_quote(card_data, name, path)
+        if quote:
+            return quote
+    return None
+
+
+def _cached_quote(card_data: Dict[str, Any], name: str, path: str) -> Optional[Dict[str, Any]]:
     from services import soldcomps
     from services.price_sources import _quote, essential_name_terms
 
     query = build_comp_query(card_data)
     if not query.strip():
         return None
-    entry = soldcomps._load_cache().get(
+    entry = soldcomps._load_cache(path).get(
         "{}|{}d".format(query.strip().lower(), settings.SOLDCOMPS_DAYS))
     if not entry:
         return None
@@ -68,7 +77,7 @@ def cached_sold_value(card_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                if entry.get("items") else entry.get("summary"))
     if not summary or not summary.get("price"):
         return None
-    return _quote("soldcomps (cached {})".format(entry["fetched_at"][:10]), "sold",
+    return _quote("{} (cached {})".format(name, entry["fetched_at"][:10]), "sold",
                   summary["price"], low=summary.get("low"), high=summary.get("high"),
                   count=summary.get("count"),
                   detail="{} eBay sale(s)".format(summary.get("count")))

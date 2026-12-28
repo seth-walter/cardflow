@@ -1,15 +1,16 @@
-"""CompsAPI trial tests. Every HTTP call is stubbed - no key or quota needed.
+"""CompsAPI tests. Every HTTP call is stubbed - no key or quota needed.
 
 Run: python tools/test_compsapi.py
 """
 
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from config import settings
-from services import compsapi, price_sources
+from services import compsapi, price_sources, soldcomps
 from tools import compare_comps as cc
 
 failures = []
@@ -22,8 +23,9 @@ def check(label, condition, detail=""):
 
 
 class Reply:
-    def __init__(self, payload, status=200):
+    def __init__(self, payload, status=200, headers=None):
         self.payload, self.status_code = payload, status
+        self.headers = headers or {}
 
     def json(self):
         return self.payload
@@ -81,8 +83,70 @@ def main():
                      {"items": reply["items"] + [compsapi.to_item(
                          row(5, 4, sold="2026-12-02T00:00:00Z"))], "more": True})
     check("sales older than the reply reached are left out", cut["saved"] == 1, cut)
-    check("not used for pricing yet",
-          not any("compsapi" in s.__name__ for s in price_sources.SOLD_SOURCES))
+
+    print("\nPricing: CompsAPI first, SoldComps only when it cannot answer")
+    compsapi.CACHE_PATH = str(Path(tempfile.mkdtemp()) / "ca.json")
+    soldcomps.CACHE_PATH = str(Path(tempfile.mkdtemp()) / "sc.json")
+    settings.SOLDCOMPS_API_KEY = "sc"
+    price_sources.ebay_browse_search = lambda *a, **k: []
+    calls, waits, state = [], [], {"reply": None}
+    compsapi.time.sleep = waits.append
+
+    def serve(url, headers=None, params=None, timeout=None):
+        if "compsapi" in url:
+            calls.append("main")
+            reply = state["reply"]
+            return reply.pop(0) if isinstance(reply, list) else reply
+        calls.append("backup")
+        return Reply({"items": [dict(saved(n, 30), title=params["keyword"])
+                                for n in range(3)]})
+
+    compsapi.requests.get = serve     # the same requests module both services use
+
+    def price(title):
+        del calls[:]
+        for source in (price_sources.compsapi, price_sources.soldcomps):
+            quote = source({"comp_query_override": title})
+            if quote:
+                return quote["source"], quote["price"]
+        return None
+
+    def sales(title, *prices):
+        return Reply({"items": [row(n, p, offer=n == 0, title=title)
+                                for n, p in enumerate(prices)]},
+                     headers={"X-Quota-Monthly": "100", "X-Quota-Used": "71"})
+
+    one, two = "2025 Topps Chrome Cam Ward Refractor", "2025 Topps Chrome Travis Hunter Aqua"
+    state["reply"] = sales(one, 8, 10, 12)
+    check("priced from CompsAPI", price(one) == ("compsapi", 10.0) and calls == ["main"], calls)
+    check("asked again, nothing spent", price(one) == ("compsapi", 10.0) and calls == [], calls)
+    check("searches left shown", "29 of 100" in price_sources.sold_search_status()["text"])
+    state["reply"] = sales(two)
+    check("no sales is an answer, backup not spent", price(two) is None and calls == ["main"],
+          calls)
+    price(two)
+    check("and it is remembered", calls == [], calls)
+
+    three = "2025 Topps Chrome Joe Burrow Pulsar"
+    state["reply"] = [Reply({}, 429, {"Retry-After": "5"}), sales(three, 4, 5, 6)]
+    check("too fast: waits, then carries on",
+          price(three) == ("compsapi", 5.0) and waits == [5.0], (calls, waits))
+
+    state["reply"] = Reply({}, 503)
+    check("outage falls to the backup",
+          price("2025 Topps Chrome Brunson Gold") == ("soldcomps", 30.0), calls)
+    shown = price_sources.sold_search_status()
+    check("and the page says so", shown["warn"] and "backup" in shown["text"], shown)
+
+    state["reply"] = Reply({"error": "quota_reached"}, 429)
+    check("out of searches falls to the backup",
+          price("2025 Topps Chrome Maxey Gold") == ("soldcomps", 30.0), calls)
+    price("2025 Topps Chrome Jeanty Gold")
+    check("and stops asking for a while", calls == ["backup"], calls)
+    settings.COMPSAPI_KEY = ""
+    check("no key: backup alone, no warning",
+          price("2025 Topps Chrome Egbuka Gold") == ("soldcomps", 30.0)
+          and not price_sources.sold_search_status()["warn"])
 
     print("\n{}".format("FAILED: " + ", ".join(failures) if failures else "All passed."))
     return 1 if failures else 0

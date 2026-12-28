@@ -49,6 +49,7 @@ def stub_active(count=8, median_price=30.0, low=24.0, high=40.0):
 def main():
     # Keys live in .env, so the networked sources must be disabled or this suite calls
     # them for real and spends request quota.
+    settings.COMPSAPI_KEY = ""
     settings.SOLDCOMPS_API_KEY = ""
     settings.PRICECHARTING_TOKEN = ""
     sources.OWN_SALES_PATH = str(Path(tempfile.mkdtemp()) / "no_sales.json")

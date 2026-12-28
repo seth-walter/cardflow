@@ -118,6 +118,7 @@ def main():
 
     print("\n5. The signal reaches the pricing layer")
     sc.CACHE_PATH = str(Path(tempfile.mkdtemp()) / "cache.json")
+    settings.COMPSAPI_KEY = ""
     settings.SOLDCOMPS_API_KEY = "sc_test"
 
     class Response:
