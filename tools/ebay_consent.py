@@ -6,6 +6,10 @@ The original token only has inventory and account scopes. This adds:
   sell.marketing            - promote listings from the Promote page
 
 Run: python tools/ebay_consent.py
+
+Add --edit-policies to also grant sell.account, which lets the app change your eBay
+business policies. Nothing in CardFlow needs it day to day, so it is off by default, and
+running this again without the flag drops it.
 """
 
 import base64
@@ -30,6 +34,9 @@ SCOPES = [
     "https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly",
     "https://api.ebay.com/oauth/api_scope/sell.marketing",
 ]
+
+# Only asked for with --edit-policies.
+EDIT_POLICIES_SCOPE = "https://api.ebay.com/oauth/api_scope/sell.account"
 
 AUTH_URL = "https://auth.ebay.com/oauth2/authorize"
 TOKEN_URL = "https://api.ebay.com/identity/v1/oauth2/token"
@@ -75,6 +82,8 @@ def main():
     if not runame:
         raise SystemExit("EBAY_RUNAME is missing from .env - it is the redirect name "
                          "shown on your eBay developer keyset.")
+    if "--edit-policies" in sys.argv[1:]:
+        SCOPES.append(EDIT_POLICIES_SCOPE)
 
     url = consent_url()
     print("\n1. Open this URL and approve the requested access:\n")
