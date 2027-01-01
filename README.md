@@ -226,6 +226,19 @@ except to go to the services you set up yourself (eBay, Google/OpenAI, Cloudinar
 - Doesn't use your sold searches: sold values come from saved searches and your own
   sales. Tune it with the `MARKDOWN_*` settings in `.env`.
 
+### Webhooks page
+- Sends listings to a program on your own computer as `POST {"url": "...", "price": 24.99}`.
+  Set the URL (default `http://127.0.0.1:3000/enqueue`) and minimum price (default $20) at
+  the top of the page; both are saved to `.env`. A blank URL turns webhooks off.
+- **Scan Listings** shows every live listing at that price or more, with a **Send to
+  Webhook** button on each. Any 2xx answer counts as sent. HTTP 409, or a 2xx with
+  `{"skipped": true}` or `{"status": "skipped"}`, counts as skipped.
+- **New listings are sent as they publish**, auto-published ones included. Each draft has a
+  **Trigger post-publish webhook** switch, on by default from the minimum price. Auctions
+  are judged by, and sent with, their market value rather than the opening bid.
+- Nothing is sent twice: results are kept in `data/webhook_log.json`. If the service is
+  offline the listing still publishes, and you get a small warning.
+
 ---
 
 ## 🧰 What you need
@@ -461,6 +474,8 @@ The ones people usually change:
 | `STALE_AUCTION_AFTER_DAYS` | `45` | Repricer: days unsold before a listing is suggested for auction (pre-ticked under `AUCTION_UNDER`) |
 | `RELIST_LOOKBACK_DAYS` | `30` | How far back the Ended Auctions page looks (max 60) |
 | `UNPAID_AFTER_DAYS` | `4` | Days without payment before a sale counts as unpaid |
+| `WEBHOOK_URL` | `http://127.0.0.1:3000/enqueue` | Where new listings are sent (blank = off) |
+| `WEBHOOK_MIN_PRICE` | `20` | Listings at this price or more are sent |
 | `COLLX_UNDER` | `0` | Cards priced below this skip eBay and go to the CollX pile (`0` = off) |
 | `CDP_TEMPLATE_PATH` | `config/cdp_template.csv` | Card Dealer Pro's import template, for exact export columns |
 | `MIN_OFFER_RATIO` | `0.20` | Best Offers below this share of price are auto-declined |
@@ -479,6 +494,7 @@ The ones people usually change:
 CardFlow.py              main page: live intake, review, publishing
 pages/1_Repricer.py      reprice live listings, convert to auction
 pages/2_Promote.py       promoted listings and stale-listing suggestions
+pages/5_Webhooks.py      send live listings to a local webhook
 config/settings.py       every .env setting, with defaults
 core/                    scan watcher, pairing, session persistence, batch pipeline
 services/                AI identification, pricing sources, card lookups, eBay APIs
@@ -498,6 +514,7 @@ python tools/test_aspects.py
 python tools/test_non_sport.py
 python tools/test_onepiece.py
 python tools/test_repricer.py
+python tools/test_webhook.py
 ```
 
 `tools/eval_titles.py` scores the identifier against titles you corrected by hand. It

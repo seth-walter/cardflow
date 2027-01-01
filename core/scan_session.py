@@ -22,6 +22,7 @@ from core.batch_processor import (ROUTE_COLLX, auto_publish_holds, create_ebay_d
 from core.scan_ledger import lookup as ledger_lookup, record as ledger_record
 from core.scan_watcher import FolderWatcher
 from core.scanned_image import ScannedImage
+from services import webhook
 from services.ebay_auction import publish_offer
 from services.parallel_refs import learn_from_published
 
@@ -426,6 +427,9 @@ class ScanSession:
                          published_at=time.time())
         self._log("Auto-published {} at ${:,.2f}".format(
             card.get("title", card_id), float(card.get("price") or 0)))
+        if webhook.wanted(card.get("price")):
+            webhook.queue(webhook.listing_url(listing_id), card.get("price"),
+                          card.get("title", ""))
 
         try:
             learn_from_published(card.get("title", ""), card.get("card_data") or {},

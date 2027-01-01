@@ -18,7 +18,7 @@ import streamlit as st
 from config import settings
 from core.batch_processor import ensure_card_category, reupload_rotated_images
 from core.listing_builder import apply_title_to_description, build_comp_query
-from services import gemini_service
+from services import gemini_service, webhook
 from services.price_sources import sold_search_status
 from services.card_aspects import match_title_year
 from utils import notices, ui
@@ -130,6 +130,16 @@ def offers_on_for_buy_it_now(card_id: str) -> None:
     """An auction card switched to Buy It Now comes in with offers off; turn them on."""
     if st.session_state.get("format_" + card_id) == FORMAT_FIXED:
         st.session_state["offers_" + card_id] = True
+
+
+def webhook_on(card_id: str, price) -> bool:
+    """Your own choice on the card's webhook switch, or on by price if you never touched it."""
+    choice = st.session_state.get("webhook_choice_" + card_id)
+    return webhook.enabled() and (webhook.wanted(price) if choice is None else choice)
+
+
+def keep_webhook_choice(card_id: str) -> None:
+    st.session_state["webhook_choice_" + card_id] = st.session_state["webhook_" + card_id]
 
 
 def select_for_publish(card_ids, selected: bool) -> None:
@@ -266,7 +276,8 @@ with st.sidebar:
                             "touched, and listed scans are still remembered."):
             if st.button("Clear all cards", type="secondary", use_container_width=True):
                 for key in [k for k in st.session_state.keys() if k.startswith(
-                    ("title_", "price_", "desc_", "offers_", "minoffer_", "select_", "seeded_")
+                    ("title_", "price_", "desc_", "offers_", "minoffer_", "select_", "seeded_",
+                     "webhook_card", "webhook_choice_")
                 )]:
                     del st.session_state[key]
                 session.reset()
@@ -570,6 +581,16 @@ def render_card_details(card_id: str) -> None:
                                    key="minoffer_" + card_id,
                                    help="Offers below this are declined automatically.")
 
+    # Follows the price until you flip it yourself, then stays where you put it.
+    st.session_state["webhook_" + card_id] = webhook_on(
+        card_id, st.session_state.get("price_" + card_id))
+    st.toggle(
+        "Trigger post-publish webhook", key="webhook_" + card_id,
+        on_change=keep_webhook_choice, args=(card_id,), disabled=not webhook.enabled(),
+        help="Sends this listing's link and price to your webhook once it is live. On by "
+             "default from ${:,.2f}. Change that, or the webhook URL, on the Webhooks "
+             "page.".format(settings.WEBHOOK_MIN_PRICE))
+
     price_data = card.get("price_data") or {}
     basis = price_data.get("basis", card.get("price_basis", "ask"))
     source_label = {
@@ -707,6 +728,10 @@ def render_live_card(card) -> None:
     if card.get("listing_format") == "AUCTION":
         tags.append(("Auction", "info"))
     link = card.get("listing_url", "")
+    sent = webhook.result_for(link).get("status") if link else ""
+    if sent in (webhook.SENT, webhook.ERROR):
+        tags.append(("Webhook sent", "ok") if sent == webhook.SENT
+                    else ("Webhook failed", "warn"))
     text_col.markdown(
         '<div class="cf-row" style="border:none">'
         '<span class="cf-grow"><b>{}</b></span>{}'
@@ -797,6 +822,7 @@ def collect_publish_item(card):
 
     return {
         "card_id": card_id,
+        "webhook": webhook_on(card_id, price),
         "offer_id": card["offer_id"],
         "sku": card["sku"],
         "title": title,
@@ -950,6 +976,7 @@ def publish_items(items, scan_mode: str):
         offer_ids = [item["offer_id"] for item in items]
         successful_offer_ids = []
         failed_listings = []
+        listing_ids = {}
 
         with st.spinner("Publishing {} offer(s)…".format(len(offer_ids))):
             for batch_start in range(0, len(offer_ids), 25):
@@ -963,6 +990,7 @@ def publish_items(items, scan_mode: str):
 
                     if status_code in (200, 201, 204):
                         successful_offer_ids.append(offer_id)
+                        listing_ids[offer_id] = response.get("listingId", "")
                     else:
                         failed_listings.append({
                             "title": match["title"] if match else "Unknown listing",
@@ -1006,6 +1034,7 @@ def publish_items(items, scan_mode: str):
 
         discord_rows = []
         for item in published_items:
+            listing_url = ""
             try:
                 listing_url = get_listing_url(item["offer_id"])
                 discord_rows.append(
@@ -1015,6 +1044,10 @@ def publish_items(items, scan_mode: str):
             except Exception as exc:
                 discord_rows.append("ERROR fetching URL for offer {}: {}".format(
                     item["offer_id"], exc))
+            live_url = listing_url or webhook.listing_url(listing_ids.get(item["offer_id"]))
+            session.update_card(item["card_id"], listing_url=live_url)
+            if item["webhook"]:
+                webhook.queue(live_url, item["price"], item["title"])
 
         if discord_rows:
             notices.post("publish", "rows", discord_rows,
@@ -1123,6 +1156,30 @@ if ready_to_publish:
 
 notices.show("publish")
 show_publish_failures()
+
+
+# ------------------------------------------------------------- webhook results
+
+webhooks_waiting = webhook.pending()
+if not webhooks_waiting:
+    webhook_failures = webhook.take_failures()
+    if webhook_failures:
+        st.toast(ui.md("Webhook failed for {}: {}. {} still live on eBay. Send again from the "
+                       "Webhooks page.".format(
+                           webhook_failures[0]["title"][:50] if len(webhook_failures) == 1
+                           else "{} listings".format(len(webhook_failures)),
+                           webhook_failures[0]["detail"],
+                           "It is" if len(webhook_failures) == 1 else "They are")), icon="⚠️")
+
+
+@st.fragment(run_every=1 if webhooks_waiting else refresh_seconds)
+def webhook_sync():
+    """Redraws the page once background sends finish, which is when problems are shown."""
+    if not webhook.pending() and (webhooks_waiting or webhook.has_failures()):
+        st.rerun(scope="app")
+
+
+webhook_sync()
 
 
 # ------------------------------------------------------------------- CollX pile

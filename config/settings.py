@@ -197,6 +197,16 @@ COLLX_EXPORT_DIR = os.getenv("COLLX_EXPORT_DIR", str(Path(__file__).resolve().pa
 CDP_TEMPLATE_PATH = os.getenv("CDP_TEMPLATE_PATH", str(Path(__file__).resolve().parents[1]
                                                         / "config" / "cdp_template.csv"))
 
+# --- webhook --------------------------------------------------------------------
+# Listings at WEBHOOK_MIN_PRICE or more are POSTed as {"url", "price"} to WEBHOOK_URL when
+# they go live, and can be sent by hand on the Webhooks page (which edits both of these).
+# A blank URL turns webhooks off.
+WEBHOOK_URL = os.getenv("WEBHOOK_URL", "http://127.0.0.1:3000/enqueue").strip()
+WEBHOOK_MIN_PRICE = float(os.getenv("WEBHOOK_MIN_PRICE") or "20")
+# What was sent, so no listing is sent twice.
+WEBHOOK_LOG_PATH = os.getenv("WEBHOOK_LOG_PATH", str(Path(__file__).resolve().parents[1]
+                                                      / "data" / "webhook_log.json"))
+
 # --- optional lookups ----------------------------------------------------------
 # pokemontcg.io works without a key, at a lower rate limit.
 POKEMONTCG_API_KEY = os.getenv("POKEMONTCG_API_KEY", "")

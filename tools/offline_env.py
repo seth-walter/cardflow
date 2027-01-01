@@ -4,9 +4,12 @@ CardFlow stops on a setup screen when required .env values are missing, which is
 for a real launch but would stop the tests on a fresh clone. These placeholders go in
 before config.settings loads, and python-dotenv never overrides a variable that is
 already set, so the tests never touch your real keys. Import this first.
+
+Webhooks are off here too: a stubbed publish must not reach a real service on this computer.
 """
 
 import os
+import tempfile
 
 PLACEHOLDERS = [
     "OPENAI_API_KEY", "GEMINI_API_KEY", "EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET",
@@ -17,3 +20,6 @@ PLACEHOLDERS = [
 
 for key in PLACEHOLDERS:
     os.environ.setdefault(key, "offline-test-" + key.lower())
+
+os.environ["WEBHOOK_URL"] = ""
+os.environ["WEBHOOK_LOG_PATH"] = os.path.join(tempfile.mkdtemp(), "webhook_log.json")
